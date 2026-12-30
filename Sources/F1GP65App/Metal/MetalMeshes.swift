@@ -1,0 +1,549 @@
+import Metal
+import simd
+import F1GP65Core
+
+/// 64-byte vertex matching `VertexIn` in `MetalShaders.swift`.
+struct Vtx {
+    var pos: SIMD4<Float>    // xyz, w=1
+    var norm: SIMD4<Float>   // xyz, w=matID
+    var col: SIMD4<Float>    // rgba
+    var extra: SIMD4<Float>  // u, v, metallic, roughness
+}
+
+enum MatID {
+    static let tarmac: Float = 1
+    static let grass: Float = 2
+    static let carPaint: Float = 3
+    static let metal: Float = 4
+    static let tyre: Float = 5
+    static let wood: Float = 6
+    static let building: Float = 7
+    static let foliage: Float = 8
+    static let bale: Float = 9
+    static let racingLine: Float = 10
+}
+
+final class GPUMesh {
+    let buffer: MTLBuffer
+    let vertexCount: Int
+    init?(device: MTLDevice, vertices: [Vtx]) {
+        guard !vertices.isEmpty,
+              let buf = device.makeBuffer(bytes: vertices, length: vertices.count * MemoryLayout<Vtx>.stride, options: .storageModeShared)
+        else { return nil }
+        self.buffer = buf
+        self.vertexCount = vertices.count
+    }
+}
+
+final class MeshBuilder {
+    var verts: [Vtx] = []
+
+    func reserve(_ n: Int) { verts.reserveCapacity(verts.count + n) }
+
+    func tri(_ p0: SIMD3<Float>, _ p1: SIMD3<Float>, _ p2: SIMD3<Float>,
+             n0: SIMD3<Float>? = nil, n1: SIMD3<Float>? = nil, n2: SIMD3<Float>? = nil,
+             col: SIMD4<Float>, mat: Float,
+             uv0: SIMD2<Float> = .zero, uv1: SIMD2<Float> = .zero, uv2: SIMD2<Float> = .zero,
+             metallic: Float = 0, roughness: Float = 0.5) {
+        let flat = simd_normalize(simd_cross(p1 - p0, p2 - p0))
+        let nn0 = n0 ?? flat, nn1 = n1 ?? flat, nn2 = n2 ?? flat
+        verts.append(Vtx(pos: SIMD4(p0, 1), norm: SIMD4(nn0, mat), col: col, extra: SIMD4(uv0.x, uv0.y, metallic, roughness)))
+        verts.append(Vtx(pos: SIMD4(p1, 1), norm: SIMD4(nn1, mat), col: col, extra: SIMD4(uv1.x, uv1.y, metallic, roughness)))
+        verts.append(Vtx(pos: SIMD4(p2, 1), norm: SIMD4(nn2, mat), col: col, extra: SIMD4(uv2.x, uv2.y, metallic, roughness)))
+    }
+
+    func quad(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>,
+              col: SIMD4<Float>, mat: Float,
+              uva: SIMD2<Float> = SIMD2(0, 0), uvb: SIMD2<Float> = SIMD2(1, 0),
+              uvc: SIMD2<Float> = SIMD2(1, 1), uvd: SIMD2<Float> = SIMD2(0, 1),
+              metallic: Float = 0, roughness: Float = 0.5) {
+        tri(a, b, c, col: col, mat: mat, uv0: uva, uv1: uvb, uv2: uvc, metallic: metallic, roughness: roughness)
+        tri(a, c, d, col: col, mat: mat, uv0: uva, uv1: uvc, uv2: uvd, metallic: metallic, roughness: roughness)
+    }
+
+    func box(center: SIMD3<Float>, half: SIMD3<Float>, yaw: Float = 0, col: SIMD4<Float>, mat: Float, metallic: Float = 0, roughness: Float = 0.65) {
+        let m = M4.rotYaw(yaw)
+        func p(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> {
+            let v = m * SIMD4(x * half.x, y * half.y, z * half.z, 0)
+            return center + SIMD3(v.x, v.y, v.z)
+        }
+        let p000 = p(-1,-1,-1), p100 = p(1,-1,-1), p110 = p(1,1,-1), p010 = p(-1,1,-1)
+        let p001 = p(-1,-1, 1), p101 = p(1,-1, 1), p111 = p(1,1, 1), p011 = p(-1,1, 1)
+        quad(p001, p101, p111, p011, col: col, mat: mat, metallic: metallic, roughness: roughness) // +Z
+        quad(p100, p000, p010, p110, col: col, mat: mat, metallic: metallic, roughness: roughness) // -Z
+        quad(p101, p100, p110, p111, col: col, mat: mat, metallic: metallic, roughness: roughness) // +X
+        quad(p000, p001, p011, p010, col: col, mat: mat, metallic: metallic, roughness: roughness) // -X
+        quad(p011, p111, p110, p010, col: col, mat: mat, metallic: metallic, roughness: roughness) // +Y
+        quad(p000, p100, p101, p001, col: col, mat: mat, metallic: metallic, roughness: roughness) // -Y
+    }
+
+    /// Smooth cylinder / tapered tube between two arbitrary 3D points.
+    func tube(from a: SIMD3<Float>, to b: SIMD3<Float>, r0: Float, r1: Float? = nil, segs: Int = 10,
+              col: SIMD4<Float>, mat: Float, metallic: Float = 0, roughness: Float = 0.25, caps: Bool = true) {
+        let rb = r1 ?? r0
+        let axis = b - a
+        let len = simd_length(axis)
+        guard len > 1e-4 else { return }
+        let d = axis / len
+        let ref = abs(d.y) < 0.9 ? SIMD3<Float>(0, 1, 0) : SIMD3<Float>(1, 0, 0)
+        let u = simd_normalize(simd_cross(ref, d))
+        let v = simd_cross(d, u)
+        for i in 0..<segs {
+            let t0 = Float(i) / Float(segs) * 2 * .pi
+            let t1 = Float(i + 1) / Float(segs) * 2 * .pi
+            let n0 = u * cos(t0) + v * sin(t0)
+            let n1 = u * cos(t1) + v * sin(t1)
+            let p00 = a + n0 * r0, p01 = a + n1 * r0
+            let p10 = b + n0 * rb, p11 = b + n1 * rb
+            tri(p00, p01, p11, n0: n0, n1: n1, n2: n1, col: col, mat: mat, uv0: SIMD2(t0, 0), uv1: SIMD2(t1, 0), uv2: SIMD2(t1, 1), metallic: metallic, roughness: roughness)
+            tri(p00, p11, p10, n0: n0, n1: n1, n2: n0, col: col, mat: mat, uv0: SIMD2(t0, 0), uv1: SIMD2(t1, 1), uv2: SIMD2(t0, 1), metallic: metallic, roughness: roughness)
+            if caps {
+                tri(a, p01, p00, n0: -d, n1: -d, n2: -d, col: col, mat: mat, metallic: metallic, roughness: roughness)
+                tri(b, p10, p11, n0: d, n1: d, n2: d, col: col, mat: mat, metallic: metallic, roughness: roughness)
+            }
+        }
+    }
+
+    /// Smooth ellipsoid / sphere (used for sculpted foliage, helmet, mirrors).
+    func ellipsoid(center: SIMD3<Float>, radii: SIMD3<Float>, stacks: Int = 8, slices: Int = 12,
+                   col: SIMD4<Float>, mat: Float, metallic: Float = 0, roughness: Float = 0.65) {
+        for s in 0..<stacks {
+            let v0 = Float(s) / Float(stacks) * .pi
+            let v1 = Float(s + 1) / Float(stacks) * .pi
+            for k in 0..<slices {
+                let u0 = Float(k) / Float(slices) * 2 * .pi
+                let u1 = Float(k + 1) / Float(slices) * 2 * .pi
+                func pt(_ u: Float, _ v: Float) -> (SIMD3<Float>, SIMD3<Float>) {
+                    let n = SIMD3<Float>(sin(v) * cos(u), cos(v), sin(v) * sin(u))
+                    return (center + n * radii, simd_normalize(n / radii))
+                }
+                let a = pt(u0, v0), b = pt(u1, v0), c = pt(u1, v1), d = pt(u0, v1)
+                tri(a.0, b.0, c.0, n0: a.1, n1: b.1, n2: c.1, col: col, mat: mat, uv0: SIMD2(u0, v0), uv1: SIMD2(u1, v0), uv2: SIMD2(u1, v1), metallic: metallic, roughness: roughness)
+                tri(a.0, c.0, d.0, n0: a.1, n1: c.1, n2: d.1, col: col, mat: mat, uv0: SIMD2(u0, v0), uv1: SIMD2(u1, v1), uv2: SIMD2(u0, v1), metallic: metallic, roughness: roughness)
+            }
+        }
+    }
+
+    /// Smooth torus around Z axis (for steering wheel rim, nose intake lip, roll hoop).
+    func torusZ(center: SIMD3<Float>, majorR: Float, minorR: Float, majorSegs: Int = 36, minorSegs: Int = 14,
+                arcStart: Float = 0, arcEnd: Float = 2 * .pi, scale: SIMD3<Float> = SIMD3(1, 1, 1),
+                col: SIMD4<Float>, mat: Float, metallic: Float = 0, roughness: Float = 0.2) {
+        for i in 0..<majorSegs {
+            let a0 = arcStart + (arcEnd - arcStart) * Float(i) / Float(majorSegs)
+            let a1 = arcStart + (arcEnd - arcStart) * Float(i + 1) / Float(majorSegs)
+            for j in 0..<minorSegs {
+                let b0 = Float(j) / Float(minorSegs) * 2 * .pi
+                let b1 = Float(j + 1) / Float(minorSegs) * 2 * .pi
+                func pt(_ a: Float, _ b: Float) -> (SIMD3<Float>, SIMD3<Float>) {
+                    let r = majorR + minorR * cos(b)
+                    let p = SIMD3<Float>(cos(a) * r, sin(a) * r, minorR * sin(b)) * scale + center
+                    let n = simd_normalize(SIMD3<Float>(cos(a) * cos(b), sin(a) * cos(b), sin(b)))
+                    return (p, n)
+                }
+                let p0 = pt(a0, b0), p1 = pt(a1, b0), p2 = pt(a1, b1), p3 = pt(a0, b1)
+                tri(p0.0, p1.0, p2.0, n0: p0.1, n1: p1.1, n2: p2.1, col: col, mat: mat, uv0: SIMD2(a0, b0), uv1: SIMD2(a1, b0), uv2: SIMD2(a1, b1), metallic: metallic, roughness: roughness)
+                tri(p0.0, p2.0, p3.0, n0: p0.1, n1: p2.1, n2: p3.1, col: col, mat: mat, uv0: SIMD2(a0, b0), uv1: SIMD2(a1, b1), uv2: SIMD2(a0, b1), metallic: metallic, roughness: roughness)
+            }
+        }
+    }
+
+    func build(device: MTLDevice) -> GPUMesh? {
+        GPUMesh(device: device, vertices: verts)
+    }
+}
+
+// MARK: - 1965 Lotus 33 3D Mesh Set
+
+struct Lotus33Meshes {
+    let bodyPaint: GPUMesh      // Tinted per team livery! (matID = 3)
+    let bodyDetails: GPUMesh    // Wishbones, chrome roll hoop, V8 cam covers, brass trumpets, exhausts, mirrors, cockpit tub
+    let stripe: GPUMesh         // Tinted per team stripe!
+    let driver: GPUMesh         // Shown on rival cars & Chase Cam (hidden inside cockpit!)
+    let wheelFront: GPUMesh     // Narrow 5.00-15 Dunlop R6 + alloy wobbly-web rim + spinner
+    let wheelRear: GPUMesh      // Wider 6.50-15 Dunlop R6 + alloy wobbly-web rim + spinner
+    let steeringWheel: GPUMesh  // 3-spoke walnut wood-rim wheel rotated live inside cockpit!
+
+    static func build(device: MTLDevice) -> Lotus33Meshes {
+        // Coordinate convention: local +Z = forward (nose), +Y = up, +X = right
+        let chrome = SIMD4<Float>(0.88, 0.90, 0.93, 1)
+        let alloy = SIMD4<Float>(0.76, 0.78, 0.80, 1)
+        let exhaust = SIMD4<Float>(0.74, 0.70, 0.64, 1)
+        let brass = SIMD4<Float>(0.88, 0.66, 0.22, 1)
+        let dark = SIMD4<Float>(0.05, 0.05, 0.06, 1)
+        let tyreCol = SIMD4<Float>(0.045, 0.045, 0.048, 1)
+        let brg = SIMD4<Float>(0.04, 0.26, 0.11, 1)
+        let yellow = SIMD4<Float>(0.94, 0.74, 0.10, 1)
+        let white = SIMD4<Float>(0.95, 0.95, 0.91, 1)
+
+        // 1. Monocoque cigar-shaped body shell
+        let paintB = MeshBuilder()
+        let sections: [(z: Float, rx: Float, ry: Float, yc: Float)] = [
+            (-1.82, 0.14, 0.13, 0.39),
+            (-1.58, 0.24, 0.19, 0.39),
+            (-1.18, 0.32, 0.24, 0.38),
+            (-0.68, 0.37, 0.28, 0.36),
+            (-0.18, 0.38, 0.28, 0.35),
+            ( 0.42, 0.36, 0.25, 0.33),
+            ( 1.02, 0.31, 0.21, 0.31),
+            ( 1.54, 0.23, 0.16, 0.29),
+            ( 1.88, 0.15, 0.12, 0.28),
+            ( 1.98, 0.09, 0.08, 0.28),
+        ]
+        let ringN = 28
+        var rings: [[(SIMD3<Float>, SIMD3<Float>)]] = []
+        for s in sections {
+            var r: [(SIMD3<Float>, SIMD3<Float>)] = []
+            for k in 0..<ringN {
+                let ang = Float(k) / Float(ringN) * 2 * .pi
+                let ca = cos(ang), sa = sin(ang)
+                let x = ca * s.rx
+                var y = sa * s.ry + s.yc
+                if sa < -0.5 { y = s.yc - s.ry * 0.78 + (sa + 0.5) * s.ry * 0.20 }
+                // Open cockpit recess
+                if s.z >= -0.36 && s.z <= 0.50 && sa > 0.58 { y -= 0.10 }
+                let n = simd_normalize(SIMD3<Float>(ca / max(s.rx, 0.05), sa / max(s.ry, 0.05), s.z > 1.7 ? 0.35 : (s.z < -1.6 ? -0.3 : 0.0)))
+                r.append((SIMD3(x, y, s.z), n))
+            }
+            rings.append(r)
+        }
+        for i in 0..<(rings.count - 1) {
+            for k in 0..<ringN {
+                let kn = (k + 1) % ringN
+                let a = rings[i][k], b = rings[i][kn], c = rings[i + 1][kn], d = rings[i + 1][k]
+                paintB.tri(a.0, c.0, b.0, n0: a.1, n1: c.1, n2: b.1, col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+                paintB.tri(a.0, d.0, c.0, n0: a.1, n1: d.1, n2: c.1, col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+            }
+        }
+        // Tail & nose caps
+        let tailC = SIMD3<Float>(0, 0.39, -1.84)
+        let noseC = SIMD3<Float>(0, 0.28, 1.99)
+        for k in 0..<ringN {
+            let kn = (k + 1) % ringN
+            paintB.tri(tailC, rings[0][k].0, rings[0][kn].0, n0: SIMD3(0,0,-1), n1: SIMD3(0,0,-1), n2: SIMD3(0,0,-1), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+            paintB.tri(noseC, rings.last![kn].0, rings.last![k].0, n0: SIMD3(0,0,1), n1: SIMD3(0,0,1), n2: SIMD3(0,0,1), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+        }
+
+        // 2. Racing stripe (rear engine deck + front nosecone — NOT across cockpit!)
+        // Winding gives outward +Y normal so sunlit Lotus Yellow glows cleanly!
+        let stripeB = MeshBuilder()
+        func addStripe(_ pts: [(Float, Float, Float)]) {
+            for i in 0..<(pts.count - 1) {
+                let (z0, hw0, y0) = pts[i], (z1, hw1, y1) = pts[i + 1]
+                stripeB.quad(
+                    SIMD3(-hw0, y0, z0), SIMD3(-hw1, y1, z1),
+                    SIMD3(hw1, y1, z1), SIMD3(hw0, y0, z0),
+                    col: yellow, mat: MatID.carPaint, metallic: 0.12, roughness: 0.20
+                )
+            }
+        }
+        addStripe([(-1.60, 0.068, 0.592), (-1.18, 0.078, 0.628), (-0.68, 0.082, 0.648), (-0.40, 0.076, 0.640)])
+        addStripe([(0.54, 0.072, 0.580), (1.02, 0.068, 0.528), (1.54, 0.060, 0.458), (1.88, 0.052, 0.404), (1.97, 0.042, 0.368)])
+        // Nose radiator lip ring
+        stripeB.torusZ(center: SIMD3(0, 0.28, 1.94), majorR: 0.105, minorR: 0.022, majorSegs: 24, minorSegs: 10, scale: SIMD3(1.18, 0.72, 1.0), col: yellow, mat: MatID.carPaint, metallic: 0.12, roughness: 0.22)
+
+        // 3. Mechanical details (wishbones, exhausts, Climax V8 cam covers, 8 brass trumpets, roll hoop, mirrors, grille, roundel)
+        let detB = MeshBuilder()
+        // Recessed dark radiator mesh
+        detB.ellipsoid(center: SIMD3(0, 0.28, 1.91), radii: SIMD3(0.11, 0.068, 0.05), stacks: 6, slices: 12, col: dark, mat: MatID.metal, metallic: 0.3, roughness: 0.7)
+        // Dark cockpit interior floor/walls
+        detB.box(center: SIMD3(0, 0.36, 0.10), half: SIMD3(0.24, 0.08, 0.36), col: dark, mat: MatID.tyre, roughness: 0.9)
+        // Number roundel on nose
+        detB.ellipsoid(center: SIMD3(0, 0.48, 1.32), radii: SIMD3(0.13, 0.018, 0.16), stacks: 6, slices: 16, col: white, mat: MatID.carPaint, roughness: 0.28)
+        // Exposed front & rear tubular chrome double wishbones
+        for side in [Float(-1), Float(1)] {
+            // Front
+            detB.tube(from: SIMD3(side*0.24, 0.38, 1.28), to: SIMD3(side*0.65, 0.38, 1.18), r0: 0.015, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.24, 0.38, 0.98), to: SIMD3(side*0.65, 0.38, 1.18), r0: 0.015, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.22, 0.20, 1.30), to: SIMD3(side*0.65, 0.19, 1.18), r0: 0.017, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.22, 0.20, 0.94), to: SIMD3(side*0.65, 0.19, 1.18), r0: 0.017, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            // Rear
+            detB.tube(from: SIMD3(side*0.24, 0.41, -0.94), to: SIMD3(side*0.68, 0.42, -1.13), r0: 0.017, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.22, 0.41, -1.32), to: SIMD3(side*0.68, 0.42, -1.13), r0: 0.017, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.20, 0.21, -0.90), to: SIMD3(side*0.68, 0.20, -1.13), r0: 0.018, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.20, 0.21, -1.36), to: SIMD3(side*0.68, 0.20, -1.13), r0: 0.018, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            detB.tube(from: SIMD3(side*0.18, 0.31, -1.13), to: SIMD3(side*0.68, 0.315, -1.13), r0: 0.022, segs: 8, col: dark, mat: MatID.metal, metallic: 0.7, roughness: 0.4)
+
+            // Climax V8 cam covers + 4 brass intake trumpets per bank
+            detB.box(center: SIMD3(side*0.15, 0.56, -0.82), half: SIMD3(0.065, 0.045, 0.28), col: alloy, mat: MatID.metal, metallic: 0.9, roughness: 0.22)
+            for j in 0..<4 {
+                let zt = -0.63 - Float(j) * 0.12
+                detB.tube(from: SIMD3(side*0.10, 0.58, zt), to: SIMD3(side*0.10, 0.72, zt), r0: 0.018, r1: 0.028, segs: 10, col: brass, mat: MatID.metal, metallic: 0.94, roughness: 0.20)
+            }
+            // Sweeping bundle-of-snakes exhaust pipes
+            detB.tube(from: SIMD3(side*0.19, 0.46, -0.95), to: SIMD3(side*0.22, 0.54, -1.55), r0: 0.028, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
+            detB.tube(from: SIMD3(side*0.22, 0.54, -1.55), to: SIMD3(side*0.19, 0.56, -1.96), r0: 0.032, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
+            detB.tube(from: SIMD3(side*0.17, 0.38, -0.95), to: SIMD3(side*0.19, 0.46, -1.55), r0: 0.025, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
+
+            // Twin chrome bullet wing mirrors
+            detB.tube(from: SIMD3(side*0.26, 0.52, 0.54), to: SIMD3(side*0.39, 0.62, 0.56), r0: 0.008, segs: 6, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
+            detB.ellipsoid(center: SIMD3(side*0.40, 0.63, 0.56), radii: SIMD3(0.048, 0.042, 0.055), stacks: 8, slices: 12, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
+        }
+        // ZF gearbox
+        detB.tube(from: SIMD3(0, 0.30, -1.24), to: SIMD3(0, 0.30, -1.72), r0: 0.125, r1: 0.105, segs: 14, col: alloy, mat: MatID.metal, metallic: 0.85, roughness: 0.30)
+        // Smooth chrome roll hoop (top arc)
+        detB.torusZ(center: SIMD3(0, 0.58, -0.34), majorR: 0.21, minorR: 0.019, majorSegs: 20, minorSegs: 10, arcStart: 0, arcEnd: .pi, scale: SIMD3(0.92, 1.22, 1.0), col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.09)
+        detB.tube(from: SIMD3(0, 0.835, -0.34), to: SIMD3(0, 0.56, -0.78), r0: 0.015, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.09)
+        // Thin windscreen edge arch
+        detB.torusZ(center: SIMD3(0, 0.56, 0.48), majorR: 0.27, minorR: 0.008, majorSegs: 18, minorSegs: 8, arcStart: 0.2, arcEnd: .pi - 0.2, scale: SIMD3(1.05, 0.42, 1.0), col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
+
+        // 4. Driver (hidden in player cockpit view!)
+        let drvB = MeshBuilder()
+        drvB.ellipsoid(center: SIMD3(0, 0.53, -0.04), radii: SIMD3(0.20, 0.13, 0.14), stacks: 8, slices: 12, col: SIMD4(0.14, 0.24, 0.38, 1), mat: MatID.tyre, roughness: 0.85)
+        drvB.ellipsoid(center: SIMD3(0, 0.72, -0.07), radii: SIMD3(0.125, 0.135, 0.13), stacks: 10, slices: 14, col: white, mat: MatID.carPaint, roughness: 0.16)
+        drvB.torusZ(center: SIMD3(0, 0.74, 0.01), majorR: 0.105, minorR: 0.022, majorSegs: 18, minorSegs: 8, col: dark, mat: MatID.tyre, roughness: 0.45)
+
+        // 5. Wheels (centered at origin so they spin around X & steer around Y cleanly!)
+        func makeWheel(radius: Float, width: Float) -> GPUMesh {
+            let wb = MeshBuilder()
+            let hw = width * 0.5
+            // Tyre barrel + chamfered shoulders
+            wb.tube(from: SIMD3(-hw, 0, 0), to: SIMD3(hw, 0, 0), r0: radius, r1: radius, segs: 28, col: tyreCol, mat: MatID.tyre, roughness: 0.82)
+            // Dished alloy rim faces & knock-off spinners on both sides
+            for side in [Float(-1), Float(1)] {
+                wb.tube(from: SIMD3(side*(hw - 0.01), 0, 0), to: SIMD3(side*(hw + 0.008), 0, 0), r0: radius * 0.56, r1: radius * 0.54, segs: 22, col: alloy, mat: MatID.metal, metallic: 0.90, roughness: 0.24)
+                // 6 dark cooling slots around wheel face for clear spinning motion!
+                for k in 0..<6 {
+                    let a = Float(k) / 6.0 * 2 * .pi
+                    wb.ellipsoid(center: SIMD3(side*(hw + 0.008), sin(a)*radius*0.36, cos(a)*radius*0.36), radii: SIMD3(0.012, radius*0.09, radius*0.09), stacks: 4, slices: 8, col: dark, mat: MatID.metal, metallic: 0.3, roughness: 0.65)
+                }
+                wb.tube(from: SIMD3(side*(hw + 0.006), 0, 0), to: SIMD3(side*(hw + 0.055), 0, 0), r0: 0.044, r1: 0.018, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.10)
+            }
+            return wb.build(device: device)!
+        }
+
+        // 6. 3D 3-spoke walnut wood-rim steering wheel (in XY plane facing -Z driver)
+        let swB = MeshBuilder()
+        swB.torusZ(center: .zero, majorR: 0.145, minorR: 0.013, majorSegs: 36, minorSegs: 12, col: SIMD4(0.32, 0.14, 0.04, 1), mat: MatID.wood, roughness: 0.18)
+        for ang in [Float(0.10), Float(.pi - 0.10), Float(-.pi * 0.5)] {
+            let p1 = SIMD3<Float>(cos(ang) * 0.14, sin(ang) * 0.14, 0)
+            swB.tube(from: SIMD3(0, 0, -0.004), to: p1, r0: 0.013, r1: 0.011, segs: 8, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.26)
+        }
+        swB.tube(from: SIMD3(0, 0, -0.016), to: SIMD3(0, 0, 0.022), r0: 0.036, r1: 0.032, segs: 18, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.22)
+        swB.tube(from: SIMD3(0, 0, -0.020), to: SIMD3(0, 0, -0.014), r0: 0.025, r1: 0.024, segs: 16, col: brg, mat: MatID.carPaint, metallic: 0.2, roughness: 0.2)
+
+        return Lotus33Meshes(
+            bodyPaint: paintB.build(device: device)!,
+            bodyDetails: detB.build(device: device)!,
+            stripe: stripeB.build(device: device)!,
+            driver: drvB.build(device: device)!,
+            wheelFront: makeWheel(radius: 0.29, width: 0.165),
+            wheelRear: makeWheel(radius: 0.315, width: 0.215),
+            steeringWheel: swB.build(device: device)!
+        )
+    }
+}
+
+// MARK: - Full 3D Circuit, Scenery & Racing Line Meshes
+
+struct Track3DMeshes {
+    let roadAndTerrain: GPUMesh
+    let propsAndTrees: GPUMesh
+    let gantryFrame: GPUMesh
+    let gantryLamps: [SIMD3<Float>] // 5 world lamp centres
+    let racingLineConservative: GPUMesh?
+    let racingLineOptimised: GPUMesh?
+
+    static func build(device: MTLDevice, track: TrackData, racingLine: RacingLine) -> Track3DMeshes {
+        let rb = MeshBuilder()
+        let n = track.count
+        let hw = Float(track.halfWidth)
+        let kw = Float(track.kerbWidthMetres)
+        let roadCol = SIMD4<Float>(0.21, 0.215, 0.228, 1)
+        let grassCol = SIMD4<Float>(0.16, 0.34, 0.12, 1)
+        let vergeCol = SIMD4<Float>(0.42, 0.37, 0.26, 1)
+        let curbRed = SIMD4<Float>(0.76, 0.16, 0.14, 1)
+        let curbWhite = SIMD4<Float>(0.90, 0.88, 0.81, 1)
+        let wideGrass: Float = 95.0
+
+        rb.reserve(n * 36)
+        for i in 0..<n {
+            let i1 = (i + 1) % n
+            let p0 = track.points[i], p1 = track.points[i1]
+            let c0 = SIMD3<Float>(Float(p0.x), Float(p0.y), Float(p0.z))
+            let c1 = SIMD3<Float>(Float(p1.x), Float(p1.y), Float(p1.z))
+            let r0 = SIMD3<Float>(Float(p0.rx), 0, Float(p0.rz))
+            let r1 = SIMD3<Float>(Float(p1.rx), 0, Float(p1.rz))
+            let s0 = Float(p0.s), s1 = Float(i == n - 1 ? track.lengthMetres : p1.s)
+            let isStart = (i == 0 || i == 1)
+
+            // Tarmac quad (or checkered start line!) — winding (c0-r0, c1-r1, c1+r1, c0+r0) ensures UP normal +Y!
+            if isStart {
+                let tiles = 12
+                for t in 0..<tiles {
+                    let u0 = -1.0 + 2.0 * Float(t) / Float(tiles)
+                    let u1 = -1.0 + 2.0 * Float(t + 1) / Float(tiles)
+                    let cc = (t + i) % 2 == 0 ? SIMD4<Float>(0.92, 0.92, 0.90, 1) : SIMD4<Float>(0.08, 0.08, 0.09, 1)
+                    rb.quad(c0 + r0 * (hw * u0), c1 + r1 * (hw * u0), c1 + r1 * (hw * u1), c0 + r0 * (hw * u1),
+                            col: cc, mat: MatID.bale, roughness: 0.65)
+                }
+            } else {
+                rb.quad(c0 - r0 * hw, c1 - r1 * hw, c1 + r1 * hw, c0 + r0 * hw,
+                        col: roadCol, mat: MatID.tarmac,
+                        uva: SIMD2(-1, s0), uvb: SIMD2(-1, s1), uvc: SIMD2(1, s1), uvd: SIMD2(1, s0),
+                        roughness: 0.72)
+            }
+
+            // Kerbs (red/cream alternating strips raised slightly, +Y normal)
+            let curbC = (i / 2) % 2 == 0 ? curbRed : curbWhite
+            if p0.kerbLeft {
+                rb.quad(c0 - r0 * (hw + 0.05) + SIMD3(0, 0.04, 0), c1 - r1 * (hw + 0.05) + SIMD3(0, 0.04, 0),
+                        c1 - r1 * (hw - kw) + SIMD3(0, 0.02, 0), c0 - r0 * (hw - kw) + SIMD3(0, 0.02, 0),
+                        col: curbC, mat: MatID.bale, roughness: 0.68)
+            }
+            if p0.kerbRight {
+                rb.quad(c0 + r0 * (hw - kw) + SIMD3(0, 0.02, 0), c1 + r1 * (hw - kw) + SIMD3(0, 0.02, 0),
+                        c1 + r1 * (hw + 0.05) + SIMD3(0, 0.04, 0), c0 + r0 * (hw + 0.05) + SIMD3(0, 0.04, 0),
+                        col: curbC, mat: MatID.bale, roughness: 0.68)
+            }
+
+            // Sandy dirt verge strip (1.6 m either side, +Y normal)
+            let vw: Float = 1.6
+            rb.quad(c0 - r0 * (hw + vw), c1 - r1 * (hw + vw), c1 - r1 * hw, c0 - r0 * hw, col: vergeCol, mat: MatID.grass, roughness: 0.92)
+            rb.quad(c0 + r0 * hw, c1 + r1 * hw, c1 + r1 * (hw + vw), c0 + r0 * (hw + vw), col: vergeCol, mat: MatID.grass, roughness: 0.92)
+
+            // Wide lush British grass skirt (slight outer roll, +Y normal)
+            let outerDrop = SIMD3<Float>(0, -0.45, 0)
+            rb.quad(c0 - r0 * wideGrass + outerDrop, c1 - r1 * wideGrass + outerDrop, c1 - r1 * (hw + vw), c0 - r0 * (hw + vw), col: grassCol, mat: MatID.grass, roughness: 0.92)
+            rb.quad(c0 + r0 * (hw + vw), c1 + r1 * (hw + vw), c1 + r1 * wideGrass + outerDrop, c0 + r0 * wideGrass + outerDrop, col: grassCol, mat: MatID.grass, roughness: 0.92)
+        }
+        // Vast flat base ground plane slightly below track minimum (+Y normal!)
+        let gSize: Float = 1600
+        rb.quad(SIMD3(-gSize, -0.6, -gSize), SIMD3(-gSize, -0.6, gSize), SIMD3(gSize, -0.6, gSize), SIMD3(gSize, -0.6, -gSize),
+                col: SIMD4(0.14, 0.30, 0.11, 1), mat: MatID.grass, roughness: 0.95)
+
+        // Props, fence posts, hay bales, period hoardings, trees, grandstands
+        let pb = MeshBuilder()
+        let woodCol = SIMD4<Float>(0.38, 0.28, 0.18, 1)
+        let baleCol = SIMD4<Float>(0.76, 0.64, 0.32, 1)
+        let postDist = hw + 8.6
+
+        for i in stride(from: 0, to: n, by: 4) {
+            let p0 = track.points[i]
+            let p1 = track.points[(i + 4) % n]
+            let c0 = SIMD3<Float>(Float(p0.x), Float(p0.y), Float(p0.z))
+            let c1 = SIMD3<Float>(Float(p1.x), Float(p1.y), Float(p1.z))
+            let r0 = SIMD3<Float>(Float(p0.rx), 0, Float(p0.rz))
+            let r1 = SIMD3<Float>(Float(p1.rx), 0, Float(p1.rz))
+            for side in [Float(-1), Float(1)] {
+                let base0 = c0 + r0 * (side * postDist)
+                let base1 = c1 + r1 * (side * postDist)
+                pb.box(center: base0 + SIMD3(0, 0.65, 0), half: SIMD3(0.09, 0.65, 0.09), col: woodCol, mat: MatID.building, roughness: 0.9)
+                // Horizontal wooden rail between posts
+                pb.tube(from: base0 + SIMD3(0, 1.05, 0), to: base1 + SIMD3(0, 1.05, 0), r0: 0.055, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
+                pb.tube(from: base0 + SIMD3(0, 0.55, 0), to: base1 + SIMD3(0, 0.55, 0), r0: 0.055, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
+            }
+            // Iconic 1965 hay bales outside corners!
+            if abs(p0.curvature) > 0.008 && (i % 8 == 0) {
+                let outSide: Float = p0.curvature > 0 ? -1 : 1
+                let bPos = c0 + r0 * (outSide * (hw + 4.2))
+                pb.box(center: bPos + SIMD3(0, 0.42, 0), half: SIMD3(0.75, 0.42, 0.55), yaw: atan2(Float(p0.tx), Float(p0.tz)), col: baleCol, mat: MatID.bale, roughness: 0.95)
+            }
+            // Vintage period hoardings along main straight & bends
+            if i % 24 == 0 && abs(p0.curvature) < 0.005 {
+                let boardYaw = atan2(Float(p0.tx), Float(p0.tz)) + .pi * 0.5
+                let bCol: SIMD4<Float> = (i / 24) % 3 == 0 ? SIMD4(0.06, 0.28, 0.14, 1) : ((i / 24) % 3 == 1 ? SIMD4(0.78, 0.18, 0.14, 1) : SIMD4(0.90, 0.74, 0.16, 1))
+                let bp = c0 - r0 * (hw + 6.2)
+                pb.box(center: bp + SIMD3(0, 0.65, 0), half: SIMD3(2.8, 0.55, 0.12), yaw: boardYaw, col: bCol, mat: MatID.bale, roughness: 0.65)
+            }
+        }
+
+        // Sculpted multi-cluster 3D British trees (keep top 600 closest/spread so GPU stays blazing fast!)
+        let treeStep = max(1, track.trees.count / 520)
+        for idx in stride(from: 0, to: track.trees.count, by: treeStep) {
+            let t = track.trees[idx]
+            let h = Float(max(5.5, min(17.0, t.height * 1.15)))
+            let base = SIMD3<Float>(Float(t.x), Float(t.y), Float(t.z))
+            pb.tube(from: base, to: base + SIMD3(0, h * 0.42, 0), r0: h * 0.055, r1: h * 0.032, segs: 6, col: woodCol, mat: MatID.building, roughness: 0.92, caps: false)
+            let cBase: SIMD4<Float>
+            switch t.kind % 3 {
+            case 0: cBase = SIMD4(0.14, 0.34, 0.11, 1)
+            case 1: cBase = SIMD4(0.18, 0.30, 0.10, 1)
+            default: cBase = SIMD4(0.11, 0.26, 0.10, 1)
+            }
+            let rMain = h * 0.30
+            pb.ellipsoid(center: base + SIMD3(0, h * 0.58, 0), radii: SIMD3(rMain * 1.12, rMain * 0.88, rMain * 1.05), stacks: 5, slices: 8, col: cBase, mat: MatID.foliage, roughness: 0.85)
+            pb.ellipsoid(center: base + SIMD3(rMain * 0.42, h * 0.52, -rMain * 0.28), radii: SIMD3(rMain * 0.72, rMain * 0.62, rMain * 0.68), stacks: 4, slices: 7, col: cBase * SIMD4(1.12, 1.16, 0.95, 1), mat: MatID.foliage, roughness: 0.85)
+            pb.ellipsoid(center: base + SIMD3(-rMain * 0.38, h * 0.70, rMain * 0.22), radii: SIMD3(rMain * 0.66, rMain * 0.56, rMain * 0.64), stacks: 4, slices: 7, col: cBase * SIMD4(1.22, 1.24, 1.02, 1), mat: MatID.foliage, roughness: 0.85)
+        }
+
+        // Detailed 3D period grandstands & pit garages
+        let brick = SIMD4<Float>(0.50, 0.44, 0.38, 1)
+        let roof = SIMD4<Float>(0.18, 0.24, 0.20, 1)
+        let trim = SIMD4<Float>(0.88, 0.84, 0.66, 1)
+        for st in track.stands {
+            let base = SIMD3<Float>(Float(st.x), Float(st.y), Float(st.z))
+            let yaw = Float(st.along)
+            pb.box(center: base + SIMD3(0, 2.2, 0), half: SIMD3(12.5, 2.2, 4.6), yaw: yaw, col: brick, mat: MatID.building, roughness: 0.82)
+            // Tiered seating blocks
+            for tier in 0..<3 {
+                let fy = 3.2 + Float(tier) * 1.15
+                let fz = Float(tier) * 0.9 - 0.8
+                let off = M4.rotYaw(yaw) * SIMD4(0, fy, fz, 0)
+                pb.box(center: base + SIMD3(off.x, off.y, off.z), half: SIMD3(12.2, 0.45, 1.8), yaw: yaw, col: SIMD4(0.32, 0.30, 0.28, 1), mat: MatID.building, roughness: 0.85)
+            }
+            // Grounded steel support pillars so the roof never floats!
+            let pillarCol = SIMD4<Float>(0.24, 0.26, 0.28, 1)
+            for px in [Float(-11.8), Float(-4.0), Float(4.0), Float(11.8)] {
+                let pOff = M4.rotYaw(yaw) * SIMD4(px, 0, -4.4, 0)
+                let pOffF = M4.rotYaw(yaw) * SIMD4(px, 0, 4.4, 0)
+                pb.box(center: base + SIMD3(pOff.x, 4.1, pOff.z), half: SIMD3(0.18, 4.1, 0.18), yaw: yaw, col: pillarCol, mat: MatID.metal, metallic: 0.6, roughness: 0.45)
+                pb.box(center: base + SIMD3(pOffF.x, 4.1, pOffF.z), half: SIMD3(0.14, 4.1, 0.14), yaw: yaw, col: pillarCol, mat: MatID.metal, metallic: 0.6, roughness: 0.45)
+            }
+            // Pitched overhanging roof + cream fascia trim
+            pb.box(center: base + SIMD3(0, 8.2, 0), half: SIMD3(13.2, 0.38, 5.4), yaw: yaw, col: roof, mat: MatID.building, roughness: 0.65)
+            pb.box(center: base + SIMD3(0, 7.82, 0), half: SIMD3(13.25, 0.22, 5.45), yaw: yaw, col: trim, mat: MatID.bale, roughness: 0.60)
+        }
+
+        // Start/finish 5-lamp gantry
+        let gb = MeshBuilder()
+        let p0 = track.points[0]
+        let c0 = SIMD3<Float>(Float(p0.x), Float(p0.y), Float(p0.z))
+        let r0 = SIMD3<Float>(Float(p0.rx), 0, Float(p0.rz))
+        let gL = c0 - r0 * (hw + 1.4), gR = c0 + r0 * (hw + 1.4)
+        let darkSteel = SIMD4<Float>(0.16, 0.17, 0.19, 1)
+        gb.tube(from: gL, to: gL + SIMD3(0, 6.2, 0), r0: 0.22, segs: 10, col: darkSteel, mat: MatID.metal, metallic: 0.75, roughness: 0.42)
+        gb.tube(from: gR, to: gR + SIMD3(0, 6.2, 0), r0: 0.22, segs: 10, col: darkSteel, mat: MatID.metal, metallic: 0.75, roughness: 0.42)
+        gb.tube(from: gL + SIMD3(0, 5.9, 0), to: gR + SIMD3(0, 5.9, 0), r0: 0.32, segs: 8, col: darkSteel, mat: MatID.metal, metallic: 0.75, roughness: 0.42)
+        var lamps: [SIMD3<Float>] = []
+        for k in 0..<5 {
+            let u = 0.28 + 0.44 * Float(k) / 4.0
+            let lp = gL + (gR - gL) * u + SIMD3(0, 5.5, 0)
+            lamps.append(lp)
+        }
+
+        func makeLineMesh(_ pts: [RacingLinePoint]) -> GPUMesh? {
+            let lb = MeshBuilder()
+            for i in 0..<pts.count {
+                let p0 = pts[i], p1 = pts[(i + 1) % pts.count]
+                let a = SIMD3<Float>(Float(p0.x), Float(p0.y) + 0.06, Float(p0.z))
+                let b = SIMD3<Float>(Float(p1.x), Float(p1.y) + 0.06, Float(p1.z))
+                let d = b - a
+                let len = simd_length(SIMD2<Float>(d.x, d.z))
+                if len < 0.05 || len > 30.0 { continue }
+                let rn = SIMD3<Float>(d.z / len, 0, -d.x / len)
+                let col: SIMD4<Float>
+                switch p0.zone {
+                case .throttle: col = SIMD4(0.18, 0.90, 0.36, 0.62)
+                case .lift:     col = SIMD4(0.96, 0.74, 0.14, 0.68)
+                case .brake:    col = SIMD4(0.95, 0.18, 0.16, 0.78)
+                }
+                let hwLine: Float = 0.46
+                // Winding ensures +Y normal facing sky
+                lb.quad(a - rn * hwLine, b - rn * hwLine, b + rn * hwLine, a + rn * hwLine, col: col, mat: MatID.racingLine)
+                if p0.brakeMarker {
+                    lb.quad(a - rn * 1.45, a - rn * 1.45 + SIMD3(d.x, 0, d.z) * 0.18, a + rn * 1.45 + SIMD3(d.x, 0, d.z) * 0.18, a + rn * 1.45, col: SIMD4(1, 0.95, 0.80, 0.90), mat: MatID.racingLine)
+                }
+            }
+            return lb.build(device: device)
+        }
+
+        return Track3DMeshes(
+            roadAndTerrain: rb.build(device: device)!,
+            propsAndTrees: pb.build(device: device)!,
+            gantryFrame: gb.build(device: device)!,
+            gantryLamps: lamps,
+            racingLineConservative: makeLineMesh(racingLine.conservative),
+            racingLineOptimised: makeLineMesh(racingLine.optimised)
+        )
+    }
+}

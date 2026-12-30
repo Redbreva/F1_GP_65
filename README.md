@@ -9,7 +9,8 @@ It uses [BBC_Revs](https://github.com/Redbreva/BBC_Revs) as its structural start
 - **Procedural V8 exhaust audio** (`V8PulseEngine`): eight cylinders firing into un-silenced open megaphone pipes with overrun crackle, starter motor, and stereo Doppler-shifted rival V8s.
 - **Four period-accurate 1962–1965 British circuits** — stored as self-contained real-metric JSON (`Silverstone`, `Brands Hatch`, `Oulton Park`, `Snetterton`). Zero Acornsoft files or first-run downloads required.
 - **20-car fictional 1965 grid** across six period team liveries.
-- **Blender-rendered 3D artwork**: cigar-shaped wingless Lotus 33 sprites, unobstructed cockpit with exposed chrome double wishbones and narrow tyres, turning 3-spoke walnut wood-rim wheel, and Smiths-style gauges.
+- **Real-time Apple Metal 3D PBR renderer** (`MTKView`): Cook-Torrance microfacet lighting with clearcoat lacquer, 2048×2048 PCF soft directional shadows, Rayleigh/Mie golden-hour sky dome with layered clouds, procedural asphalt aggregate and rubber racing grooves, aerial perspective haze, ACES tone mapping, live rotating/steering 3D front wheels & walnut wheel, multi-cluster 3D British trees, grandstands, hay bales, period hoardings, starting gantry, and live 3D showroom menus.
+- **Toggleable camera (`V`):** Switch live between low reclined **Cockpit View** and elevated **3D Chase Cam**.
 
 ---
 

@@ -7,6 +7,8 @@ import CoreHaptics
 import F1GP65Core
 import GameController
 import ImageIO
+import Metal
+import MetalKit
 import UniformTypeIdentifiers
 
 // MARK: - CLI Snapshot Helper
@@ -28,29 +30,44 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
     let outDir = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
     try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
     let sim = GameSim()
-    let renderer = HiResRenderer(width: 960, height: 720)
+    guard let metal = MetalRenderer() else {
+        fputs("Failed to initialize MetalRenderer\n", stderr)
+        exit(1)
+    }
 
-    func snap(_ name: String) {
-        renderer.render(sim: sim)
-        try? savePNG(renderer.rgba, width: renderer.width, height: renderer.height, to: outDir.appendingPathComponent("\(name).png"))
-        print("Saved \(name).png")
+    func snap(_ name: String, _ mode: CameraMode = .cockpit, _ t: Double = 4.0) {
+        metal.cameraMode = mode
+        if let rgba = metal.renderOffscreen(sim: sim, width: 1024, height: 768, now: t) {
+            try? savePNG(rgba, width: 1024, height: 768, to: outDir.appendingPathComponent("\(name).png"))
+            print("Saved \(name).png (Metal 3D)")
+        }
     }
 
     sim.screen = .title; snap("01_title")
-    sim.screen = .tracks; sim.menuCursor = 0; snap("02_tracks")
-    sim.screen = .pits; sim.pitSliderIndex = 0; snap("03_pits")
+    sim.screen = .pits; sim.pitSliderIndex = 0; snap("02_pits")
     sim.loadTrack(.silverstone)
     sim.startPractice(demo: true)
-    for _ in 0..<240 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
-    snap("04_silverstone_driving")
+    for _ in 0..<260 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
+    snap("03_silverstone_cockpit", .cockpit)
+    snap("04_silverstone_chase", .chase)
     sim.loadTrack(.brandsHatch)
     sim.startPractice(demo: true)
     for _ in 0..<300 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
-    snap("05_brands_hatch_driving")
+    snap("05_brands_hatch_cockpit", .cockpit)
     sim.loadTrack(.silverstone)
     sim.startQualifying()
     sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 34; sim.player.rpm = 7200
-    snap("06_qualifying_traffic")
+    // Bring 3 rivals close ahead so we see the 3D pack!
+    for (k, _) in [(0, 1), (1, 2), (2, 3)] where k < sim.rivals.count {
+        let idx = sim.track.wrapIndex(sim.player.segmentIndex + 5 + k * 4)
+        let samp = sim.track.sample(index: idx, t: 0)
+        let lat = Double((k - 1) * 2)
+        sim.rivals[k].x = samp.x + samp.rx * lat
+        sim.rivals[k].y = samp.y
+        sim.rivals[k].z = samp.z + samp.rz * lat
+        sim.rivals[k].yaw = atan2(samp.tx, samp.tz)
+    }
+    snap("06_qualifying_pack", .cockpit)
     exit(0)
 }
 
@@ -182,47 +199,41 @@ final class PadRumble {
     }
 }
 
-// MARK: - View
+// MARK: - Strip View & Live Metal 3D Viewport
 
-final class GameView: NSView {
+final class StripBarView: NSView {
     weak var app: AppDelegate?
     private let stripPic = StripPicture()
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    static func frameRects(_ size: CGSize) -> (picture: CGRect, strip: CGRect) {
-        let k = min(size.width / 1024.0, size.height / 832.0)
-        let x = (size.width - 1024.0 * k) * 0.5
-        let y = (size.height - 832.0 * k) * 0.5
-        return (
-            CGRect(x: x, y: y, width: 1024.0 * k, height: 768.0 * k),
-            CGRect(x: x, y: y + 768.0 * k, width: 1024.0 * k, height: 64.0 * k)
-        )
-    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let app, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.setFillColor(.black)
         ctx.fill(bounds)
-        let (picRect, stripRect) = Self.frameRects(bounds.size)
-        if let cg = app.currentImage() {
-            ctx.saveGState()
-            ctx.interpolationQuality = .medium
-            ctx.translateBy(x: 0, y: picRect.maxY + picRect.minY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(cg, in: picRect)
-            ctx.restoreGState()
-        }
-        let stripW = max(1, Int((stripRect.width * (window?.backingScaleFactor ?? 1)).rounded()))
+        let stripW = max(1, Int((bounds.width * (window?.backingScaleFactor ?? 1)).rounded()))
         if let sCG = stripPic.image(app.currentStripLook(), width: stripW) {
             ctx.saveGState()
-            ctx.translateBy(x: 0, y: stripRect.maxY + stripRect.minY)
+            ctx.translateBy(x: 0, y: bounds.maxY + bounds.minY)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(sCG, in: stripRect)
+            ctx.draw(sCG, in: bounds)
             ctx.restoreGState()
         }
     }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let xn = Float(p.x / max(1, bounds.width))
+        let yn = Float(p.y / max(1, bounds.height))
+        if let idx = StripLayout.buttonAt(xn, yn) {
+            app?.pressFunctionKey(idx + 1)
+        }
+    }
+}
+
+final class MetalGameView: MTKView {
+    weak var app: AppDelegate?
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
@@ -232,30 +243,19 @@ final class GameView: NSView {
     override func keyUp(with event: NSEvent) {
         app?.handleKeyUp(event.keyCode)
     }
-
-    override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        let (_, stripRect) = Self.frameRects(bounds.size)
-        if stripRect.contains(p) {
-            let xn = Float((p.x - stripRect.minX) / stripRect.width)
-            let yn = Float((p.y - stripRect.minY) / stripRect.height)
-            if let idx = StripLayout.buttonAt(xn, yn) {
-                app?.pressFunctionKey(idx + 1)
-            }
-        }
-    }
 }
 
 // MARK: - AppDelegate
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var window: NSWindow!
-    private var view: GameView!
+    private var mtkView: MetalGameView!
+    private var stripView: StripBarView!
+    private var metalRenderer: MetalRenderer!
+    private var depthTex: MTLTexture?
     private let sim = GameSim()
-    private let renderer = HiResRenderer(width: 960, height: 720)
     private let audio = AudioOutput()
     private let rumble = PadRumble()
-    private var timer: Timer?
     private var lastTime = CACurrentMediaTime()
 
     private var heldKeys = Set<UInt16>()
@@ -270,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var padPrevConfirm = false
     private var padPrevBack = false
     private var padPrevPause = false
+    private var padPrevCam = false
     private var padPrevUp = false
     private var padPrevDown = false
     private var padPrevLeft = false
@@ -279,30 +280,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenus()
+        guard let mr = MetalRenderer() else {
+            let alert = NSAlert()
+            alert.messageText = "Metal 3D unavailable on this Mac."
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        metalRenderer = mr
+
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 900)
         let h = min(832.0, screenFrame.height * 0.88)
         let w = h * (1024.0 / 832.0)
         let rect = NSRect(x: screenFrame.midX - w * 0.5, y: screenFrame.midY - h * 0.5, width: w, height: h)
 
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "F1 GP 65 — 1965 Lotus 33"
+        window.title = "F1 GP 65 — 1965 Lotus 33 (Metal 3D)"
         window.minSize = NSSize(width: 640, height: 520)
         window.contentAspectRatio = NSSize(width: 1024, height: 832)
 
-        view = GameView(frame: NSRect(x: 0, y: 0, width: w, height: h))
-        view.app = self
-        view.autoresizingMask = [.width, .height]
-        window.contentView = view
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        container.autoresizingMask = [.width, .height]
+        let stripH = round(h * (64.0 / 832.0))
+
+        mtkView = MetalGameView(frame: NSRect(x: 0, y: stripH, width: w, height: h - stripH), device: mr.device)
+        mtkView.app = self
+        mtkView.delegate = self
+        mtkView.colorPixelFormat = .bgra8Unorm
+        mtkView.preferredFramesPerSecond = 60
+        mtkView.enableSetNeedsDisplay = false
+        mtkView.isPaused = false
+        mtkView.autoresizingMask = [.width, .height, .minYMargin]
+
+        stripView = StripBarView(frame: NSRect(x: 0, y: 0, width: w, height: stripH))
+        stripView.app = self
+        stripView.autoresizingMask = [.width, .maxYMargin]
+
+        container.addSubview(mtkView)
+        container.addSubview(stripView)
+        window.contentView = container
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(view)
+        window.makeFirstResponder(mtkView)
 
         sharedControllerMonitor.refreshController()
         audio.start()
-
         lastTime = CACurrentMediaTime()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.stepFrame()
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -319,6 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let gameItem = NSMenuItem()
         let gameMenu = NSMenu(title: "Game")
+        gameMenu.addItem(withTitle: "Toggle Camera (Cockpit / Chase)", action: #selector(menuCamera), keyEquivalent: "v")
         gameMenu.addItem(withTitle: "Change Track", action: #selector(menuTracks), keyEquivalent: "t")
         gameMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(menuFullScreen), keyEquivalent: "f")
         gameItem.submenu = gameMenu
@@ -326,36 +349,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = main
     }
 
+    @objc private func menuCamera() { metalRenderer.cameraMode = metalRenderer.cameraMode == .cockpit ? .chase : .cockpit }
     @objc private func menuTracks() { pressFunctionKey(11) }
     @objc private func menuFullScreen() { window.toggleFullScreen(nil) }
 
     private var hasController: Bool { !GCController.controllers().isEmpty }
-
-    func currentImage() -> CGImage? {
-        let cs = CGColorSpaceCreateDeviceRGB()
-        let provider = CGDataProvider(data: Data(renderer.rgba) as CFData)!
-        return CGImage(
-            width: renderer.width, height: renderer.height,
-            bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: renderer.width * 4,
-            space: cs, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
-            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
-        )
-    }
 
     func currentStripLook() -> StripLook {
         let btns = AppStrip.buttons(sim: sim, hasController: hasController, joystick: joystickMode, fullScreen: window.styleMask.contains(.fullScreen))
         return AppStrip.look(btns)
     }
 
-    private func stepFrame() {
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        let w = max(1, Int(size.width)), h = max(1, Int(size.height))
+        let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: w, height: h, mipmapped: false)
+        dd.usage = [.renderTarget]
+        dd.storageMode = .private
+        depthTex = metalRenderer.device.makeTexture(descriptor: dd)
+    }
+
+    func draw(in view: MTKView) {
         let now = CACurrentMediaTime()
-        let dt = min(0.05, now - lastTime)
+        let dt = min(0.05, max(0.0, now - lastTime))
         lastTime = now
 
         sharedControllerMonitor.refreshController()
         let connected = hasController
         if connected && !padHadController && !userChoseInputMode {
-            joystickMode = true // Auto-select controller when plugged in / awake
+            joystickMode = true
         } else if !connected && joystickMode {
             joystickMode = false
             if sim.screen == .racing && !sim.paused && !sim.demoActive {
@@ -377,8 +398,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             rumble.play(RumbleOutput())
         }
-        renderer.render(sim: sim, joystickMode: joystickMode)
-        view.needsDisplay = true
+
+        guard let drawable = view.currentDrawable,
+              let cmd = metalRenderer.commandQueue.makeCommandBuffer()
+        else { return }
+        let tex = drawable.texture
+        if depthTex == nil || depthTex!.width != tex.width || depthTex!.height != tex.height {
+            mtkView(view, drawableSizeWillChange: CGSize(width: tex.width, height: tex.height))
+        }
+        if let dTex = depthTex {
+            metalRenderer.encodeFrame(sim: sim, target: tex, depthTex: dTex, width: tex.width, height: tex.height, now: now, cmd: cmd)
+        }
+        cmd.present(drawable)
+        cmd.commit()
+        stripView.needsDisplay = true
     }
 
     private func pollControllerButtons(dt: Double) {
@@ -505,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !event.isARepeat {
                 if code == 12 { pendingShiftUp = true }      // Q
                 else if code == 48 { pendingShiftDown = true } // Tab
+                else if code == 9 { menuCamera() }           // V = Cockpit / Chase Cam
                 else if code == 35 { sim.paused.toggle() }   // P
                 else if code == 46 { sim.showMap.toggle() }  // M
                 else if code == 15 || code == 8 { sim.lineMode.cycle() } // R or C

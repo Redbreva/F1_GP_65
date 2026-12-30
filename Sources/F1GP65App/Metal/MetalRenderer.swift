@@ -1,0 +1,769 @@
+import AppKit
+import CoreGraphics
+import CoreText
+import F1GP65Core
+import Metal
+import MetalKit
+import simd
+
+struct FrameUniforms {
+    var viewProj: simd_float4x4
+    var lightViewProj: simd_float4x4
+    var camPos: SIMD4<Float>
+    var sunDir: SIMD4<Float>
+    var sunColor: SIMD4<Float>
+    var fogColor: SIMD4<Float>
+    var lightState: SIMD4<Float>
+    var camFwd: SIMD4<Float>
+    var camRight: SIMD4<Float>
+    var camUp: SIMD4<Float>
+}
+
+struct DrawUniforms {
+    var model: simd_float4x4
+    var tint: SIMD4<Float>
+    var params: SIMD4<Float>
+}
+
+enum CameraMode: Int, CaseIterable {
+    case cockpit = 0
+    case chase = 1
+}
+
+/// Real-time Apple Metal 3D PBR renderer for F1 GP 65.
+/// Supports both live MTKView rendering and offscreen snapshot PNG output.
+final class MetalRenderer {
+    let device: MTLDevice
+    let commandQueue: MTLCommandQueue
+    private let skyPipe: MTLRenderPipelineState
+    private let shadowPipe: MTLRenderPipelineState
+    private let pbrPipe: MTLRenderPipelineState
+    private let pbrAlphaPipe: MTLRenderPipelineState
+    private let hudPipe: MTLRenderPipelineState
+    private let depthState: MTLDepthStencilState
+    private let depthReadOnly: MTLDepthStencilState
+    private let shadowTex: MTLTexture
+    private var hudTex: MTLTexture?
+    private var lampSphere: GPUMesh
+
+    private let carMeshes: Lotus33Meshes
+    private var trackCache: [TrackID: Track3DMeshes] = [:]
+    private var wheelSpin: Float = 0
+    private var lastRenderTime: Double = 0
+    private var showroomOrbit: Float = 0.65
+
+    var cameraMode: CameraMode = .cockpit
+
+    init?() {
+        guard let dev = MTLCreateSystemDefaultDevice(),
+              let cq = dev.makeCommandQueue()
+        else { return nil }
+        self.device = dev
+        self.commandQueue = cq
+
+        let lib: MTLLibrary
+        do {
+            lib = try dev.makeLibrary(source: MetalShaders.source, options: nil)
+        } catch {
+            print("Metal shader compile error:\n\(error)")
+            return nil
+        }
+
+        // Vertex layout matching `Vtx` (64 bytes)
+        let vd = MTLVertexDescriptor()
+        vd.attributes[0].format = .float4; vd.attributes[0].offset = 0;  vd.attributes[0].bufferIndex = 0
+        vd.attributes[1].format = .float4; vd.attributes[1].offset = 16; vd.attributes[1].bufferIndex = 0
+        vd.attributes[2].format = .float4; vd.attributes[2].offset = 32; vd.attributes[2].bufferIndex = 0
+        vd.attributes[3].format = .float4; vd.attributes[3].offset = 48; vd.attributes[3].bufferIndex = 0
+        vd.layouts[0].stride = MemoryLayout<Vtx>.stride
+
+        func makePipe(vert: String, frag: String?, pixelFmt: MTLPixelFormat = .bgra8Unorm, depthFmt: MTLPixelFormat = .depth32Float, blend: Bool = false, vertexDesc: MTLVertexDescriptor? = nil) -> MTLRenderPipelineState {
+            let pd = MTLRenderPipelineDescriptor()
+            pd.vertexFunction = lib.makeFunction(name: vert)
+            pd.fragmentFunction = frag.flatMap { lib.makeFunction(name: $0) }
+            pd.vertexDescriptor = vertexDesc
+            if pixelFmt != .invalid {
+                pd.colorAttachments[0].pixelFormat = pixelFmt
+                if blend {
+                    pd.colorAttachments[0].isBlendingEnabled = true
+                    pd.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+                    pd.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    pd.colorAttachments[0].sourceAlphaBlendFactor = .one
+                    pd.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                }
+            }
+            pd.depthAttachmentPixelFormat = depthFmt
+            return try! dev.makeRenderPipelineState(descriptor: pd)
+        }
+
+        skyPipe = makePipe(vert: "sky_vert", frag: "sky_frag")
+        shadowPipe = makePipe(vert: "shadow_vert", frag: nil, pixelFmt: .invalid, depthFmt: .depth32Float, vertexDesc: vd)
+        pbrPipe = makePipe(vert: "pbr_vert", frag: "pbr_frag", vertexDesc: vd)
+        pbrAlphaPipe = makePipe(vert: "pbr_vert", frag: "pbr_frag", blend: true, vertexDesc: vd)
+        hudPipe = makePipe(vert: "hud_vert", frag: "hud_frag", blend: true)
+
+        let dd = MTLDepthStencilDescriptor()
+        dd.depthCompareFunction = .lessEqual
+        dd.isDepthWriteEnabled = true
+        depthState = dev.makeDepthStencilState(descriptor: dd)!
+
+        let dr = MTLDepthStencilDescriptor()
+        dr.depthCompareFunction = .lessEqual
+        dr.isDepthWriteEnabled = false
+        depthReadOnly = dev.makeDepthStencilState(descriptor: dr)!
+
+        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: 2048, height: 2048, mipmapped: false)
+        sd.usage = [.renderTarget, .shaderRead]
+        sd.storageMode = .private
+        shadowTex = dev.makeTexture(descriptor: sd)!
+
+        carMeshes = Lotus33Meshes.build(device: dev)
+        let lb = MeshBuilder()
+        lb.ellipsoid(center: .zero, radii: SIMD3(0.24, 0.24, 0.16), stacks: 6, slices: 10, col: SIMD4(1, 1, 1, 1), mat: MatID.bale)
+        lampSphere = lb.build(device: dev)!
+    }
+
+    private func trackMesh(for sim: GameSim) -> Track3DMeshes {
+        if let m = trackCache[sim.trackID] { return m }
+        let built = Track3DMeshes.build(device: device, track: sim.track, racingLine: sim.racingLine)
+        trackCache[sim.trackID] = built
+        return built
+    }
+
+    func encodeFrame(sim: GameSim, target: MTLTexture, depthTex: MTLTexture, width: Int, height: Int, now: Double, cmd: MTLCommandBuffer, renderOverlay: Bool = true) {
+        let dt = lastRenderTime > 0 ? min(0.05, max(0.0, now - lastRenderTime)) : (1.0 / 60.0)
+        lastRenderTime = now
+        let p = sim.player
+        if sim.screen == .racing && !sim.paused {
+            wheelSpin += Float(p.vz / Lotus33Physics.wheelRadius * dt)
+        } else if sim.screen != .racing {
+            showroomOrbit += Float(dt * 0.26)
+        }
+
+        let tm = trackMesh(for: sim)
+        let aspect = Float(width) / Float(max(1, height))
+        let isShowroom = (sim.screen != .racing)
+        let isCockpit = (!isShowroom && cameraMode == .cockpit)
+
+        // Camera & target setup
+        let sunDir = simd_normalize(SIMD3<Float>(0.58, 0.42, -0.68))
+        let eye: SIMD3<Float>
+        let targetPt: SIMD3<Float>
+        let fovY: Float
+        let shadowFocus: SIMD3<Float>
+
+        if isShowroom {
+            // Live orbiting golden-hour 1965 Lotus 33 showroom ahead of the gantry on the sunlit pit straight!
+            let p0 = sim.track.points[sim.track.wrapIndex(5)]
+            let carPos = SIMD3<Float>(Float(p0.x), Float(p0.y), Float(p0.z))
+            let baseYaw = atan2(Float(p0.tx), Float(p0.tz))
+            let orbAngle = sim.screen == .pits ? (baseYaw + 1.24) : (baseYaw + 0.62 + sin(showroomOrbit) * 0.36)
+            let dist: Float = sim.screen == .pits ? 4.9 : 4.55
+            let hCam: Float = sim.screen == .pits ? 1.18 : 1.05
+            eye = carPos + SIMD3(sin(orbAngle) * dist, hCam, cos(orbAngle) * dist)
+            targetPt = carPos + SIMD3(0, 0.36, 0)
+            fovY = 0.66
+            shadowFocus = carPos
+        } else if isCockpit {
+            let cy = cos(Float(p.yaw)), sy = sin(Float(p.yaw))
+            let fwd = SIMD3<Float>(sy, 0, cy)
+            let right = SIMD3<Float>(cy, 0, -sy)
+            let shake = p.fenceCrashTimer > 0 ? SIMD3<Float>(sin(Float(p.fenceCrashTimer * 47)) * 0.04, cos(Float(p.fenceCrashTimer * 59)) * 0.03, 0) : .zero
+            let bumpY = sin(Float(now * 62.0)) * Float(p.bumpIntensity) * 0.018
+            let carPos = SIMD3<Float>(Float(p.x), Float(p.y), Float(p.z))
+            eye = carPos + fwd * (-0.06) + SIMD3(0, 0.85 + bumpY, 0) + shake + right * (Float(p.roll) * 0.25)
+            let pitchVal = Float(p.pitch) * 0.72
+            let lookDir = simd_normalize(fwd * cos(pitchVal) + SIMD3<Float>(0, sin(pitchVal) - 0.020, 0))
+            targetPt = eye + lookDir * 25.0
+            fovY = 0.84 // dramatic low open-wheel wide sightline!
+            shadowFocus = carPos + fwd * 18.0
+        } else {
+            // Smooth elevated 3D Chase Cam showing off the full cigar-shaped Lotus 33 & rivals!
+            let cy = cos(Float(p.yaw)), sy = sin(Float(p.yaw))
+            let fwd = SIMD3<Float>(sy, 0, cy)
+            let carPos = SIMD3<Float>(Float(p.x), Float(p.y), Float(p.z))
+            eye = carPos - fwd * 5.2 + SIMD3(0, 1.95, 0)
+            targetPt = carPos + fwd * 5.5 + SIMD3(0, 0.55, 0)
+            fovY = 0.72
+            shadowFocus = carPos + fwd * 14.0
+        }
+
+        let view = M4.lookAtLH(eye: eye, target: targetPt)
+        let proj = M4.perspectiveLH(fovY: fovY, aspect: aspect, near: 0.12, far: 1600.0)
+        let camFwd = simd_normalize(targetPt - eye)
+        let camRight = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), camFwd))
+        let camUp = simd_cross(camFwd, camRight)
+
+        // Directional sun shadow frustum following camera focus
+        let lightEye = shadowFocus + sunDir * 95.0
+        let lightView = M4.lookAtLH(eye: lightEye, target: shadowFocus)
+        let lightProj = M4.orthoLH(left: -58, right: 58, bottom: -58, top: 58, near: 5, far: 210)
+
+        var elapsedLights: Float = -1
+        if case .startingLights(let e) = sim.phase { elapsedLights = Float(e) }
+
+        var frameU = FrameUniforms(
+            viewProj: proj * view,
+            lightViewProj: lightProj * lightView,
+            camPos: SIMD4(eye, Float(now)),
+            sunDir: SIMD4(sunDir, Float(min(1.0, p.speedMPH / 155.0))),
+            sunColor: SIMD4(2.15, 1.88, 1.48, 0.0023), // warm golden-hour British afternoon sun + haze density
+            fogColor: SIMD4(0.68, 0.71, 0.70, Float(min(1.0, p.fenceCrashTimer / 1.5))),
+            lightState: SIMD4(elapsedLights, aspect, tan(fovY * 0.5), isCockpit ? 1 : 0),
+            camFwd: SIMD4(camFwd, 0),
+            camRight: SIMD4(camRight, 0),
+            camUp: SIMD4(camUp, 0)
+        )
+
+        // Helper to draw a complete 3D car (chassis + stripe + wishbones/V8 + 4 spinning/steering wheels + optional cockpit steering wheel/driver)
+        func drawCar(enc: MTLRenderCommandEncoder, pos: SIMD3<Float>, yaw: Float, pitch: Float, roll: Float,
+                     livery: TeamLivery, steerAngle: Float, spin: Float, wheelVisualSteer: Float, hideDriver: Bool, showCockpitWheel: Bool, isShadow: Bool) {
+            let bodyM = M4.modelMatrix(pos: pos, yaw: yaw, pitch: pitch, roll: roll)
+            let bRGB = livery.bodyRGB
+            let sRGB = livery.stripeRGB
+            var u = DrawUniforms(
+                model: bodyM,
+                tint: SIMD4(Float(bRGB.0) / 255, Float(bRGB.1) / 255, Float(bRGB.2) / 255, 1),
+                params: SIMD4(0, 0, 0, 0)
+            )
+            func emit(_ mesh: GPUMesh, _ uniforms: inout DrawUniforms) {
+                enc.setVertexBuffer(mesh.buffer, offset: 0, index: 0)
+                enc.setVertexBytes(&uniforms, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                if !isShadow { enc.setFragmentBytes(&uniforms, length: MemoryLayout<DrawUniforms>.stride, index: 2) }
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertexCount)
+            }
+            emit(carMeshes.bodyPaint, &u)
+            u.tint = SIMD4(Float(sRGB.0) / 255, Float(sRGB.1) / 255, Float(sRGB.2) / 255, 1)
+            emit(carMeshes.stripe, &u)
+            u.tint = .zero
+            emit(carMeshes.bodyDetails, &u)
+            if !hideDriver { emit(carMeshes.driver, &u) }
+
+            // 4 independent 3D wheels (spin around local X, front 2 steer around local Y!)
+            let wheelDefs: [(SIMD3<Float>, Bool, GPUMesh)] = [
+                (SIMD3(-0.68, 0.29,  1.18), true,  carMeshes.wheelFront),
+                (SIMD3( 0.68, 0.29,  1.18), true,  carMeshes.wheelFront),
+                (SIMD3(-0.70, 0.315, -1.13), false, carMeshes.wheelRear),
+                (SIMD3( 0.70, 0.315, -1.13), false, carMeshes.wheelRear),
+            ]
+            for (wPos, steers, wMesh) in wheelDefs {
+                let rotX = M4.rotPitch(-spin) // spin wheel forward
+                let wm = bodyM * M4.translation(wPos) * M4.rotYaw(steers ? steerAngle : 0) * rotX
+                var wu = DrawUniforms(model: wm, tint: .zero, params: .zero)
+                emit(wMesh, &wu)
+            }
+
+            // Live 3D walnut steering wheel inside player cockpit
+            if showCockpitWheel {
+                let swM = bodyM * M4.translation(SIMD3(0, 0.565, 0.33)) * M4.rotPitch(-0.22) * M4.rotRoll(-wheelVisualSteer * 1.45)
+                var swu = DrawUniforms(model: swM, tint: .zero, params: .zero)
+                emit(carMeshes.steeringWheel, &swu)
+            }
+        }
+
+        // 1. Directional Sunlight Shadow Pass
+        let spDesc = MTLRenderPassDescriptor()
+        spDesc.depthAttachment.texture = shadowTex
+        spDesc.depthAttachment.loadAction = .clear
+        spDesc.depthAttachment.storeAction = .store
+        spDesc.depthAttachment.clearDepth = 1.0
+        if let sEnc = cmd.makeRenderCommandEncoder(descriptor: spDesc) {
+            sEnc.setRenderPipelineState(shadowPipe)
+            sEnc.setDepthStencilState(depthState)
+            sEnc.setVertexBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            var ident = DrawUniforms(model: M4.identity, tint: .zero, params: .zero)
+            for m in [tm.propsAndTrees, tm.gantryFrame] {
+                sEnc.setVertexBuffer(m.buffer, offset: 0, index: 0)
+                sEnc.setVertexBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                sEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: m.vertexCount)
+            }
+            if isShowroom {
+                let p0 = sim.track.points[sim.track.wrapIndex(5)]
+                drawCar(enc: sEnc, pos: SIMD3(Float(p0.x), Float(p0.y), Float(p0.z)),
+                        yaw: atan2(Float(p0.tx), Float(p0.tz)), pitch: 0, roll: 0,
+                        livery: .caledonia, steerAngle: 0.14, spin: 0, wheelVisualSteer: 0,
+                        hideDriver: true, showCockpitWheel: true, isShadow: true)
+            } else {
+                drawCar(enc: sEnc, pos: SIMD3(Float(p.x), Float(p.y), Float(p.z)),
+                        yaw: Float(p.yaw), pitch: Float(p.pitch), roll: Float(p.roll),
+                        livery: .caledonia, steerAngle: Float(p.steerWheelAngle), spin: wheelSpin,
+                        wheelVisualSteer: Float(p.visualSteerRatio), hideDriver: isCockpit, showCockpitWheel: isCockpit, isShadow: true)
+                for r in sim.rivals where !r.retired {
+                    if hypot(r.x - Double(shadowFocus.x), r.z - Double(shadowFocus.z)) > 75 { continue }
+                    drawCar(enc: sEnc, pos: SIMD3(Float(r.x), Float(r.y), Float(r.z)),
+                            yaw: Float(r.yaw), pitch: 0, roll: 0,
+                            livery: r.profile.livery, steerAngle: 0, spin: wheelSpin * 0.9,
+                            wheelVisualSteer: 0, hideDriver: false, showCockpitWheel: false, isShadow: true)
+                }
+            }
+            sEnc.endEncoding()
+        }
+
+        // 2. Main PBR + Sky Pass
+        let mpDesc = MTLRenderPassDescriptor()
+        mpDesc.colorAttachments[0].texture = target
+        mpDesc.colorAttachments[0].loadAction = .clear
+        mpDesc.colorAttachments[0].storeAction = .store
+        mpDesc.colorAttachments[0].clearColor = MTLClearColorMake(0.18, 0.28, 0.44, 1)
+        mpDesc.depthAttachment.texture = depthTex
+        mpDesc.depthAttachment.loadAction = .clear
+        mpDesc.depthAttachment.storeAction = .dontCare
+        mpDesc.depthAttachment.clearDepth = 1.0
+
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: mpDesc) else { return }
+
+        // Sky dome
+        enc.setRenderPipelineState(skyPipe)
+        enc.setDepthStencilState(depthReadOnly)
+        enc.setFragmentBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+        // World + Scenery + Cars PBR pass
+        enc.setRenderPipelineState(pbrPipe)
+        enc.setDepthStencilState(depthState)
+        enc.setVertexBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        enc.setFragmentBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        enc.setFragmentTexture(shadowTex, index: 0)
+
+        var ident = DrawUniforms(model: M4.identity, tint: .zero, params: .zero)
+        for m in [tm.roadAndTerrain, tm.propsAndTrees, tm.gantryFrame] {
+            enc.setVertexBuffer(m.buffer, offset: 0, index: 0)
+            enc.setVertexBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+            enc.setFragmentBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: m.vertexCount)
+        }
+
+        // Starting lights gantry bulbs
+        for (i, lp) in tm.gantryLamps.enumerated() {
+            var col = SIMD4<Float>(0.20, 0.14, 0.14, 1)
+            var emissive: Float = 0.0
+            if elapsedLights >= 0 {
+                if elapsedLights > 4.2 { col = SIMD4(1.0, 0.78, 0.12, 1); emissive = 2.4 }
+                else if elapsedLights > 1.8 + Float(i) * 0.45 { col = SIMD4(1.0, 0.15, 0.10, 1); emissive = 2.8 }
+            }
+            var lu = DrawUniforms(model: M4.translation(lp), tint: col, params: SIMD4(0, 0, 0, emissive))
+            // Use carPaint mat override trick? Pass tint via params — actually update lamp vertex tint via a fresh quick tint:
+            enc.setVertexBuffer(lampSphere.buffer, offset: 0, index: 0)
+            enc.setVertexBytes(&lu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+            enc.setFragmentBytes(&lu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: lampSphere.vertexCount)
+        }
+
+        // Draw player car + 19 rival cars
+        if isShowroom {
+            let p0 = sim.track.points[sim.track.wrapIndex(5)]
+            drawCar(enc: enc, pos: SIMD3(Float(p0.x), Float(p0.y), Float(p0.z)),
+                    yaw: atan2(Float(p0.tx), Float(p0.tz)), pitch: 0, roll: 0,
+                    livery: .caledonia, steerAngle: 0.14, spin: 0, wheelVisualSteer: 0,
+                    hideDriver: true, showCockpitWheel: true, isShadow: false)
+        } else {
+            drawCar(enc: enc, pos: SIMD3(Float(p.x), Float(p.y), Float(p.z)),
+                    yaw: Float(p.yaw), pitch: Float(p.pitch), roll: Float(p.roll),
+                    livery: .caledonia, steerAngle: Float(p.steerWheelAngle), spin: wheelSpin,
+                    wheelVisualSteer: Float(p.visualSteerRatio), hideDriver: isCockpit, showCockpitWheel: isCockpit, isShadow: false)
+            for r in sim.rivals where !r.retired {
+                let d = hypot(r.x - Double(eye.x), r.z - Double(eye.z))
+                if d > 420 { continue }
+                drawCar(enc: enc, pos: SIMD3(Float(r.x), Float(r.y), Float(r.z)),
+                        yaw: Float(r.yaw), pitch: 0, roll: 0,
+                        livery: r.profile.livery, steerAngle: 0, spin: wheelSpin * 0.9,
+                        wheelVisualSteer: 0, hideDriver: false, showCockpitWheel: false, isShadow: false)
+            }
+        }
+
+        // Practice-only translucent Racing Line ribbon
+        if !isShowroom && sim.phase == .practice && sim.lineMode != .off {
+            let lm = sim.lineMode == .conservative ? tm.racingLineConservative : tm.racingLineOptimised
+            if let lm {
+                enc.setRenderPipelineState(pbrAlphaPipe)
+                enc.setDepthStencilState(depthReadOnly)
+                enc.setVertexBuffer(lm.buffer, offset: 0, index: 0)
+                enc.setVertexBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                enc.setFragmentBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: lm.vertexCount)
+            }
+        }
+
+        // 3. Crisp translucent 2D HUD / Smiths Gauges / Glass Menu overlay
+        if renderOverlay, let tex = buildHUDTexture(sim: sim, width: width, height: height, isCockpit: isCockpit) {
+            enc.setRenderPipelineState(hudPipe)
+            enc.setDepthStencilState(depthReadOnly)
+            enc.setFragmentTexture(tex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+
+        enc.endEncoding()
+    }
+
+    // MARK: - Crisp CoreGraphics Overlay Texture (Smiths Gauges + Glass HUD + Menus)
+
+    private func ensureHUDTexture(width: Int, height: Int) -> MTLTexture? {
+        if let t = hudTex, t.width == width, t.height == height { return t }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        d.usage = [.shaderRead]
+        d.storageMode = .shared
+        hudTex = device.makeTexture(descriptor: d)
+        return hudTex
+    }
+
+    private func buildHUDTexture(sim: GameSim, width: Int, height: Int, isCockpit: Bool) -> MTLTexture? {
+        guard let tex = ensureHUDTexture(width: width, height: height) else { return nil }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        var buf = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = CGContext(
+            data: &buf, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+
+        // Flip to top-down UI coordinates
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+
+        if sim.screen == .racing {
+            if !sim.cleanHUD {
+                drawHUD(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
+                drawVintageDials(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
+                drawMiniMap(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
+            }
+            if sim.paused {
+                drawCenterBanner(ctx, text: "PAUSED — F1 / P / OPTIONS", w: CGFloat(width), y: CGFloat(height) * 0.42)
+            }
+        } else {
+            drawMenuOverlay(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
+        }
+
+        tex.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: buf, bytesPerRow: width * 4)
+        return tex
+    }
+
+    private func drawPill(_ ctx: CGContext, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, title: String, sub: String, titleColor: NSColor = .init(white: 0.96, alpha: 1)) {
+        let path = CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerWidth: 9, cornerHeight: 9, transform: nil)
+        ctx.setFillColor(CGColor(red: 0.04, green: 0.08, blue: 0.06, alpha: 0.72))
+        ctx.addPath(path); ctx.fillPath()
+        ctx.setStrokeColor(CGColor(red: 0.85, green: 0.78, blue: 0.44, alpha: 0.42))
+        ctx.setLineWidth(1.2)
+        ctx.addPath(path); ctx.strokePath()
+        drawString(ctx, title, x: x + 13, y: y + 6, size: 15, bold: true, color: titleColor)
+        drawString(ctx, sub, x: x + 13, y: y + 25, size: 11.5, bold: false, color: NSColor(red: 0.82, green: 0.86, blue: 0.80, alpha: 0.92))
+    }
+
+    private func drawCenterBanner(_ ctx: CGContext, text: String, w: CGFloat, y: CGFloat) {
+        let bw: CGFloat = max(250, CGFloat(text.count) * 10.5 + 48)
+        let bx = (w - bw) * 0.5
+        let path = CGPath(roundedRect: CGRect(x: bx, y: y, width: bw, height: 42), cornerWidth: 10, cornerHeight: 10, transform: nil)
+        ctx.setFillColor(CGColor(red: 0.05, green: 0.16, blue: 0.10, alpha: 0.88))
+        ctx.addPath(path); ctx.fillPath()
+        ctx.setStrokeColor(CGColor(red: 0.95, green: 0.83, blue: 0.36, alpha: 0.95))
+        ctx.setLineWidth(2)
+        ctx.addPath(path); ctx.strokePath()
+        drawString(ctx, text, x: bx + 24, y: y + 11, size: 17, bold: true, color: NSColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1))
+    }
+
+    private func drawHUD(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
+        let lapStr = "LAP \(sim.lapNumber)" + (sim.phase == .race ? "/\(sim.raceLaps)" : "")
+        drawPill(ctx, x: 22, y: 18, w: 132, h: 46, title: lapStr, sub: sim.track.id.shortName)
+
+        switch sim.phase {
+        case .practice:
+            drawPill(ctx, x: w * 0.5 - 92, y: 18, w: 184, h: 46, title: "PRACTICE", sub: sim.demoActive ? "DEMO LAP" : sim.formatTime(sim.sessionTime - sim.lapStartTime))
+        case .qualifying:
+            let rem = sim.qualifyingRemaining
+            let tc = rem < 15 ? NSColor(red: 0.96, green: 0.32, blue: 0.28, alpha: 1) : (rem < 60 ? NSColor(red: 0.96, green: 0.76, blue: 0.24, alpha: 1) : NSColor.white)
+            drawPill(ctx, x: w * 0.5 - 104, y: 18, w: 208, h: 46, title: "QUALY \(sim.formatCountdown(rem))", sub: sim.bestLapTime != nil ? "F9 TO RACE" : "SET A LAP", titleColor: tc)
+        case .startingLights:
+            drawPill(ctx, x: w * 0.5 - 96, y: 18, w: 192, h: 46, title: "RACE START", sub: sim.player.engineRunning ? "ENG READY" : "HOLD T / Y")
+        case .race, .finished:
+            drawPill(ctx, x: w * 0.5 - 88, y: 18, w: 176, h: 46, title: "POS \(sim.playerPosition)/20", sub: sim.formatTime(sim.sessionTime - sim.lapStartTime))
+        }
+
+        drawPill(ctx, x: w - 172, y: 18, w: 150, h: 46, title: "BEST", sub: sim.bestLapTime.map { sim.formatTime($0) } ?? "--:--.-")
+        if let banner = sim.alertBanner {
+            drawCenterBanner(ctx, text: banner, w: w, y: 78)
+        }
+        if sim.phase == .practice, let c = sim.track.cornerName(at: sim.player.trackS) {
+            drawPill(ctx, x: 22, y: 74, w: 276, h: 42, title: c.name.uppercased(), sub: "G\(c.gearHint) · \(c.note)")
+        }
+    }
+
+    private func drawVintageDials(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
+        let p = sim.player
+        let r: CGFloat = min(56, h * 0.078)
+        let y = h - r - 20
+        drawSmiths(ctx: ctx, cx: 24 + r, cy: y, r: r, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
+        drawSmiths(ctx: ctx, cx: w - 24 - r, cy: y, r: r, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF")
+        // Clean ivory gear knob badge beside tachometer
+        let gx = w - 24 - r * 2 - 34, gy = y + r - 24
+        ctx.setFillColor(CGColor(red: 0.93, green: 0.90, blue: 0.78, alpha: 0.94))
+        ctx.fillEllipse(in: CGRect(x: gx - 20, y: gy - 20, width: 40, height: 40))
+        ctx.setStrokeColor(CGColor(red: 0.25, green: 0.23, blue: 0.20, alpha: 0.95))
+        ctx.setLineWidth(2.5)
+        ctx.strokeEllipse(in: CGRect(x: gx - 20, y: gy - 20, width: 40, height: 40))
+        drawString(ctx, p.gearDisplay, x: gx - 6.5, y: gy - 12, size: 22, bold: true, color: NSColor(white: 0.08, alpha: 1))
+    }
+
+    private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String) {
+        // Outer chrome bezel
+        ctx.setFillColor(CGColor(red: 0.78, green: 0.80, blue: 0.82, alpha: 0.95))
+        ctx.fillEllipse(in: CGRect(x: cx - r - 4, y: cy - r - 4, width: (r + 4) * 2, height: (r + 4) * 2))
+        // Dark face
+        ctx.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.08, alpha: 0.92))
+        ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+        // Ticks
+        let startA: CGFloat = -2.35, sweep: CGFloat = 4.70
+        for i in 0...24 {
+            let u = Double(i) / 24.0
+            let a = startA + sweep * CGFloat(u)
+            let isMajor = i % 4 == 0
+            let len: CGFloat = isMajor ? 10 : 5
+            ctx.setStrokeColor(u >= redStart / maxValue ? CGColor(red: 0.92, green: 0.22, blue: 0.18, alpha: 1) : CGColor(red: 0.92, green: 0.90, blue: 0.84, alpha: 1))
+            ctx.setLineWidth(isMajor ? 2.2 : 1.1)
+            ctx.move(to: CGPoint(x: cx + sin(a) * (r - 4), y: cy - cos(a) * (r - 4)))
+            ctx.addLine(to: CGPoint(x: cx + sin(a) * (r - 4 - len), y: cy - cos(a) * (r - 4 - len)))
+            ctx.strokePath()
+        }
+        drawString(ctx, label, x: cx - CGFloat(label.count) * 3.1, y: cy + 12, size: 9.5, bold: true, color: NSColor(white: 0.80, alpha: 1))
+        drawString(ctx, readout, x: cx - CGFloat(readout.count) * 4.1, y: cy + 24, size: 13.5, bold: true, color: NSColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1))
+        // Orange Smiths needle
+        let u = CGFloat(max(0, min(1, value / maxValue)))
+        let ang = startA + sweep * u
+        ctx.setStrokeColor(CGColor(red: 0.96, green: 0.42, blue: 0.14, alpha: 1))
+        ctx.setLineWidth(3.0)
+        ctx.move(to: CGPoint(x: cx, y: cy))
+        ctx.addLine(to: CGPoint(x: cx + sin(ang) * (r - 10), y: cy - cos(ang) * (r - 10)))
+        ctx.strokePath()
+        ctx.setFillColor(CGColor(red: 0.78, green: 0.79, blue: 0.80, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10))
+        // Subtle diagonal glass reflection
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
+        ctx.fillEllipse(in: CGRect(x: cx - r * 0.72, y: cy - r * 0.82, width: r * 1.15, height: r * 0.58))
+    }
+
+    private func drawMiniMap(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
+        let mw: CGFloat = 158, mh: CGFloat = 132
+        let mx = w - mw - 22, my: CGFloat = 76
+        let path = CGPath(roundedRect: CGRect(x: mx, y: my, width: mw, height: mh), cornerWidth: 9, cornerHeight: 9, transform: nil)
+        ctx.setFillColor(CGColor(red: 0.04, green: 0.08, blue: 0.06, alpha: 0.68))
+        ctx.addPath(path); ctx.fillPath()
+        let trk = sim.track
+        let sc = min((mw - 24) / CGFloat(max(1, trk.maxX - trk.minX)), (mh - 24) / CGFloat(max(1, trk.maxZ - trk.minZ)))
+        let ox = mx + mw * 0.5 - CGFloat(trk.minX + trk.maxX) * 0.5 * sc
+        let oy = my + mh * 0.5 + CGFloat(trk.minZ + trk.maxZ) * 0.5 * sc
+        func pt(_ x: Double, _ z: Double) -> CGPoint { CGPoint(x: ox + CGFloat(x) * sc, y: oy - CGFloat(z) * sc) }
+        ctx.setStrokeColor(CGColor(red: 0.84, green: 0.86, blue: 0.82, alpha: 0.90))
+        ctx.setLineWidth(2.0)
+        for i in stride(from: 0, to: trk.count, by: 3) {
+            let p0 = trk.points[i]
+            let p = pt(p0.x, p0.z)
+            if i == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
+        }
+        ctx.closePath(); ctx.strokePath()
+        let s0 = pt(trk.points[0].x, trk.points[0].z)
+        ctx.setFillColor(CGColor(red: 0.96, green: 0.84, blue: 0.25, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: s0.x - 3.5, y: s0.y - 3.5, width: 7, height: 7))
+        for r in sim.rivals where !r.retired {
+            let rp = pt(r.x, r.z); let c = r.profile.livery.bodyRGB
+            ctx.setFillColor(CGColor(red: CGFloat(c.0)/255, green: CGFloat(c.1)/255, blue: CGFloat(c.2)/255, alpha: 1))
+            ctx.fillEllipse(in: CGRect(x: rp.x - 2.5, y: rp.y - 2.5, width: 5, height: 5))
+        }
+        let pp = pt(sim.player.x, sim.player.z)
+        ctx.setFillColor(CGColor(red: 0.98, green: 0.90, blue: 0.26, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: pp.x - 4.2, y: pp.y - 4.2, width: 8.4, height: 8.4))
+    }
+
+    private func drawMenuOverlay(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
+        let gold = NSColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1)
+        let cream = NSColor(red: 0.94, green: 0.94, blue: 0.90, alpha: 1)
+        let sage = NSColor(red: 0.72, green: 0.86, blue: 0.74, alpha: 1)
+
+        switch sim.screen {
+        case .title:
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.07, blue: 0.05, alpha: 0.34))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            drawString(ctx, "F1 GP 65", x: w * 0.5 - 155, y: h * 0.14, size: 78, bold: true, color: gold)
+            drawString(ctx, "1965 LOTUS 33 · CLIMAX 1.5L V8 · METAL 3D", x: w * 0.5 - 195, y: h * 0.14 + 88, size: 17, bold: true, color: cream)
+            let bx = w * 0.5 - 235, by = h * 0.76
+            let card = CGPath(roundedRect: CGRect(x: bx, y: by, width: 470, height: 92), cornerWidth: 12, cornerHeight: 12, transform: nil)
+            ctx.setFillColor(CGColor(red: 0.04, green: 0.10, blue: 0.07, alpha: 0.78)); ctx.addPath(card); ctx.fillPath()
+            ctx.setStrokeColor(CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 0.88)); ctx.setLineWidth(2); ctx.addPath(card); ctx.strokePath()
+            drawString(ctx, "NO WINGS · DUNLOP BIAS-PLY · 4 PERIOD CIRCUITS", x: bx + 36, y: by + 20, size: 14, bold: false, color: cream)
+            drawString(ctx, "PRESS SPACE / RETURN / CROSS TO START", x: bx + 58, y: by + 50, size: 16, bold: true, color: gold)
+
+        case .tracks:
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.68))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            drawString(ctx, "SELECT CIRCUIT", x: w * 0.5 - 135, y: 40, size: 38, bold: true, color: gold)
+            let ids = TrackID.allCases
+            let cw: CGFloat = min(410, (w - 96) * 0.5), ch: CGFloat = min(215, (h - 200) * 0.5)
+            let gap: CGFloat = 24
+            let sx = (w - (cw * 2 + gap)) * 0.5, sy: CGFloat = 112
+            for (i, id) in ids.enumerated() {
+                let td = TrackData.load(id)
+                let x = sx + CGFloat(i % 2) * (cw + gap), y = sy + CGFloat(i / 2) * (ch + gap)
+                let sel = (i == sim.menuCursor)
+                let cp = CGPath(roundedRect: CGRect(x: x, y: y, width: cw, height: ch), cornerWidth: 12, cornerHeight: 12, transform: nil)
+                ctx.setFillColor(sel ? CGColor(red: 0.10, green: 0.28, blue: 0.17, alpha: 0.88) : CGColor(red: 0.06, green: 0.12, blue: 0.09, alpha: 0.82))
+                ctx.addPath(cp); ctx.fillPath()
+                ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.7))
+                ctx.setLineWidth(sel ? 3 : 1.2); ctx.addPath(cp); ctx.strokePath()
+                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 20, y: y + 22, size: 22, bold: true, color: sel ? gold : cream)
+                drawString(ctx, td.event, x: x + 20, y: y + 56, size: 14, bold: true, color: sage)
+                drawString(ctx, String(format: "%.2f km", td.lengthMetres / 1000), x: x + 20, y: y + 84, size: 13, bold: false, color: cream)
+                drawString(ctx, td.eraNote, x: x + 20, y: y + ch - 42, size: 12, bold: false, color: cream)
+                // Outline preview
+                let sc = min(130 / CGFloat(max(1, td.maxX - td.minX)), 110 / CGFloat(max(1, td.maxZ - td.minZ)))
+                let ox = x + cw - 82 - CGFloat(td.minX + td.maxX) * 0.5 * sc
+                let oy = y + 78 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
+                ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.72, green: 0.78, blue: 0.74, alpha: 0.9))
+                ctx.setLineWidth(2.2)
+                for k in stride(from: 0, to: td.count, by: 4) {
+                    let pt = td.points[k]
+                    let p = CGPoint(x: ox + CGFloat(pt.x) * sc, y: oy - CGFloat(pt.z) * sc)
+                    if k == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
+                }
+                ctx.closePath(); ctx.strokePath()
+            }
+            drawString(ctx, "1–4 / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 48, size: 14, bold: true, color: cream)
+
+        case .session:
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.65))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            drawString(ctx, sim.track.name.uppercased(), x: w * 0.5 - 150, y: 58, size: 42, bold: true, color: gold)
+            let opts = [
+                "PRACTICE SESSION (FREE LAPS + RACING LINE)",
+                "COMPETITION — \(sim.raceLaps) LAPS · \(sim.raceClass.displayName)",
+                "RACE LENGTH: \(sim.raceLaps) LAPS (←/→)",
+                "OPPONENT CLASS: \(sim.raceClass.displayName) (←/→)",
+                "DRIVER: \(sim.playerName)",
+            ]
+            for (i, label) in opts.enumerated() {
+                let y = 172 + CGFloat(i) * 72
+                let sel = (i == sim.menuCursor)
+                let rp = CGPath(roundedRect: CGRect(x: w * 0.5 - 290, y: y, width: 580, height: 54), cornerWidth: 10, cornerHeight: 10, transform: nil)
+                ctx.setFillColor(sel ? CGColor(red: 0.11, green: 0.30, blue: 0.18, alpha: 0.90) : CGColor(red: 0.06, green: 0.12, blue: 0.09, alpha: 0.80))
+                ctx.addPath(rp); ctx.fillPath()
+                ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.7))
+                ctx.setLineWidth(sel ? 2.5 : 1); ctx.addPath(rp); ctx.strokePath()
+                drawString(ctx, label, x: w * 0.5 - 266, y: y + 17, size: 17, bold: true, color: sel ? gold : cream)
+            }
+
+        case .driverName:
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            drawString(ctx, "ENTER DRIVER NAME", x: w * 0.5 - 165, y: 180, size: 36, bold: true, color: gold)
+            let rp = CGPath(roundedRect: CGRect(x: w * 0.5 - 220, y: 260, width: 440, height: 70), cornerWidth: 10, cornerHeight: 10, transform: nil)
+            ctx.setFillColor(CGColor(red: 0.07, green: 0.15, blue: 0.10, alpha: 0.92)); ctx.addPath(rp); ctx.fillPath()
+            ctx.setStrokeColor(CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1)); ctx.setLineWidth(2.5); ctx.addPath(rp); ctx.strokePath()
+            drawString(ctx, sim.playerName + "_", x: w * 0.5 - 180, y: 279, size: 28, bold: true, color: cream)
+
+        case .pits:
+            // Keep center band semi-transparent so the LIVE 3D Lotus 33 shines behind the 3 sliders!
+            drawString(ctx, "THE PITS — \(sim.track.name.uppercased())", x: 48, y: 34, size: 34, bold: true, color: gold)
+            drawString(ctx, "LOTUS 33 SETUP (NO WINGS · SAVED PER TRACK · R/Y RECOMMENDED)", x: 48, y: 78, size: 13.5, bold: true, color: cream)
+            let s = sim.setup
+            let rows: [(String, Int, String, String)] = [
+                ("FINAL DRIVE", s.finalDrive, "\(s.finalDriveLabel) · ~\(s.estimatedTopSpeedMPH) MPH", "LEFT: quicker out of bends   |   RIGHT: higher top speed"),
+                ("BRAKE BIAS", s.brakeBias, "\(s.frontBrakePercent)% F / \(100 - s.frontBrakePercent)% R", "LEFT: sharper turn-in brake  |   RIGHT: steadier straight braking"),
+                ("ANTI-ROLL BALANCE", s.antiRoll, s.antiRollLabel, "LEFT: agile, looser drift    |   RIGHT: planted rear, mild understeer"),
+            ]
+            for (i, sl) in rows.enumerated() {
+                let y = h - 350 + CGFloat(i) * 96
+                let sel = (i == sim.pitSliderIndex)
+                let rp = CGPath(roundedRect: CGRect(x: 48, y: y, width: w - 96, height: 82), cornerWidth: 10, cornerHeight: 10, transform: nil)
+                ctx.setFillColor(sel ? CGColor(red: 0.08, green: 0.24, blue: 0.14, alpha: 0.84) : CGColor(red: 0.04, green: 0.09, blue: 0.06, alpha: 0.72))
+                ctx.addPath(rp); ctx.fillPath()
+                ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.45, green: 0.54, blue: 0.46, alpha: 0.5))
+                ctx.setLineWidth(sel ? 2.5 : 1); ctx.addPath(rp); ctx.strokePath()
+                drawString(ctx, "\(i + 1). \(sl.0)", x: 70, y: y + 10, size: 17, bold: true, color: sel ? gold : cream)
+                drawString(ctx, "\(sl.1)/40  (\(sl.2))", x: w - 330, y: y + 11, size: 14.5, bold: true, color: cream)
+                let bx: CGFloat = 70, by = y + 40, bw = w - 140
+                ctx.setFillColor(CGColor(red: 0.12, green: 0.18, blue: 0.14, alpha: 0.9))
+                ctx.fill(CGRect(x: bx, y: by, width: bw, height: 14))
+                let fw = bw * CGFloat(sl.1 - 1) / 39.0
+                ctx.setFillColor(sel ? CGColor(red: 0.96, green: 0.80, blue: 0.28, alpha: 1) : CGColor(red: 0.36, green: 0.66, blue: 0.44, alpha: 1))
+                ctx.fill(CGRect(x: bx, y: by, width: fw, height: 14))
+                ctx.setFillColor(CGColor(red: 0.98, green: 0.98, blue: 0.95, alpha: 1))
+                ctx.fill(CGRect(x: bx + fw - 4, y: by - 3, width: 8, height: 20))
+                drawString(ctx, sl.3, x: 70, y: y + 60, size: 11.5, bold: false, color: NSColor(white: 0.84, alpha: 1))
+            }
+            drawString(ctx, "↑/↓ SLIDER · ←/→ ADJUST · SPACE / CROSS TO TRACK", x: 48, y: h - 42, size: 14, bold: true, color: gold)
+
+        case .grid:
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            drawString(ctx, "STARTING GRID — \(sim.track.name.uppercased())", x: 56, y: 38, size: 30, bold: true, color: gold)
+            for row in 0..<10 {
+                for col in 0..<2 {
+                    let pos = row * 2 + col
+                    guard pos < sim.gridOrder.count else { continue }
+                    let did = sim.gridOrder[pos]; let prof = sim.profiles[did]
+                    let x = 56 + CGFloat(col) * ((w - 136) * 0.5 + 24), y = 96 + CGFloat(row) * 50
+                    ctx.setFillColor(prof.isPlayer ? CGColor(red: 0.14, green: 0.36, blue: 0.21, alpha: 0.9) : CGColor(red: 0.07, green: 0.12, blue: 0.09, alpha: 0.84))
+                    ctx.fill(CGRect(x: x, y: y, width: (w - 136) * 0.5, height: 40))
+                    drawString(ctx, "P\(pos + 1)", x: x + 12, y: y + 10, size: 15, bold: true, color: gold)
+                    let c = prof.livery.bodyRGB
+                    ctx.setFillColor(CGColor(red: CGFloat(c.0)/255, green: CGFloat(c.1)/255, blue: CGFloat(c.2)/255, alpha: 1))
+                    ctx.fill(CGRect(x: x + 52, y: y + 12, width: 16, height: 16))
+                    drawString(ctx, "#\(prof.carNumber) \(prof.name)", x: x + 78, y: y + 11, size: 14, bold: prof.isPlayer, color: cream)
+                }
+            }
+            drawString(ctx, "PRESS SPACE / CROSS FOR RACE START", x: w * 0.5 - 165, y: h - 48, size: 15, bold: true, color: gold)
+
+        case .results:
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            drawString(ctx, "RACE CLASSIFICATION", x: 56, y: 38, size: 32, bold: true, color: gold)
+            drawString(ctx, "FINISHED P\(sim.lastFinishPlace) · BEST \(sim.bestLapTime.map { sim.formatTime($0) } ?? "--:--.-")", x: 56, y: 80, size: 18, bold: true, color: cream)
+            for i in 0..<min(12, sim.standings.count) {
+                let did = sim.standings[i]; let prof = sim.profiles[did]
+                let y = 128 + CGFloat(i) * 42
+                ctx.setFillColor(prof.isPlayer ? CGColor(red: 0.14, green: 0.36, blue: 0.21, alpha: 0.9) : CGColor(red: 0.07, green: 0.12, blue: 0.09, alpha: 0.84))
+                ctx.fill(CGRect(x: 56, y: y, width: w - 112, height: 34))
+                drawString(ctx, "P\(i + 1)  #\(prof.carNumber) \(prof.name) — \(prof.livery.teamName)", x: 74, y: y + 8, size: 15, bold: prof.isPlayer, color: cream)
+            }
+        case .racing: break
+        }
+    }
+
+    private func drawString(_ ctx: CGContext, _ text: String, x: CGFloat, y: CGFloat, size: CGFloat, bold: Bool, color: NSColor) {
+        let font = CTFontCreateWithName((bold ? "HelveticaNeue-CondensedBold" : "HelveticaNeue-Medium") as CFString, size, nil)
+        let attrs: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color.cgColor]
+        let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        ctx.saveGState()
+        // Context is flipped top-down; flip text locally right-side-up!
+        ctx.translateBy(x: x, y: y + size * 0.92)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textPosition = .zero
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    /// Offscreen snapshot helper for automated visual inspection (`--snapshot <dir>`).
+    func renderOffscreen(sim: GameSim, width: Int, height: Int, now: Double) -> [UInt8]? {
+        let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        cd.usage = [.renderTarget, .shaderRead]
+        cd.storageMode = .shared
+        let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: width, height: height, mipmapped: false)
+        dd.usage = [.renderTarget]
+        dd.storageMode = .private
+        guard let colorTex = device.makeTexture(descriptor: cd),
+              let depthTex = device.makeTexture(descriptor: dd),
+              let cmd = commandQueue.makeCommandBuffer()
+        else { return nil }
+        encodeFrame(sim: sim, target: colorTex, depthTex: depthTex, width: width, height: height, now: now, cmd: cmd)
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        colorTex.getBytes(&bgra, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        // Convert BGRA -> RGBA for ImageIO
+        var rgba = bgra
+        var i = 0
+        while i < rgba.count {
+            rgba[i] = bgra[i + 2]
+            rgba[i + 2] = bgra[i]
+            rgba[i + 3] = 255
+            i += 4
+        }
+        return rgba
+    }
+}
