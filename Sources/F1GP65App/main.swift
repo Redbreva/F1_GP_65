@@ -364,10 +364,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return inp
         }
         // Keyboard (BBC Revs + Arrow keys)
+        inp.digitalSteer = true
+        inp.fastSteer = heldKeys.contains(49) // Space speeds up steering
         let left = heldKeys.contains(123) || heldKeys.contains(37)   // Left or L
         let right = heldKeys.contains(124) || heldKeys.contains(41)  // Right or ;
-        if left && !right { inp.steer = heldKeys.contains(49) ? -1.0 : -0.78 }
-        else if right && !left { inp.steer = heldKeys.contains(49) ? 1.0 : 0.78 }
+        if left && !right { inp.steer = -1.0 }
+        else if right && !left { inp.steer = 1.0 }
         if heldKeys.contains(126) || heldKeys.contains(1) { inp.throttle = 1.0 } // Up or S
         if heldKeys.contains(125) || heldKeys.contains(0) { inp.brake = 1.0 }    // Down or A
         if heldKeys.contains(17) { inp.starter = true }                          // T

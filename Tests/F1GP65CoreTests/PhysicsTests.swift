@@ -92,4 +92,55 @@ final class PhysicsTests: XCTestCase {
         XCTAssertGreaterThan(sim.totalDistancePlayer, 350.0)
         XCTAssertEqual(sim.player.fenceCrashTimer, 0.0, "Demo auto-driver should stay on track")
     }
+
+    func testStationarySteeringDoesNotMoveCar() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = true; s.gear = 1 // Neutral, parked!
+        let startX = s.x, startZ = s.z, startYaw = s.yaw
+        var inp = DriverInput()
+        inp.steer = 1.0
+        inp.digitalSteer = true
+        var rng: UInt32 = 1
+        for _ in 0..<(120 * 2) {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        XCTAssertEqual(s.x, startX, accuracy: 1e-6, "Turning wheel when parked must not move car X")
+        XCTAssertEqual(s.z, startZ, accuracy: 1e-6, "Turning wheel when parked must not move car Z")
+        XCTAssertEqual(s.yaw, startYaw, accuracy: 1e-6, "Turning wheel when parked must not rotate car")
+        XCTAssertGreaterThan(s.visualSteerRatio, 0.8, "Visual wheel should still turn when parked")
+    }
+
+    func testKeyboardTapAt100MPHIsSmoothAndControllable() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = true; s.gear = 5; s.vz = 44.7; s.rpm = 8200 // 100 mph!
+        let startYaw = s.yaw
+        var rng: UInt32 = 7
+        var inp = DriverInput()
+        inp.digitalSteer = true
+        inp.casEnabled = true
+        inp.throttle = 0.6
+
+        // 0.12 s right tap
+        inp.steer = 1.0
+        for _ in 0..<14 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        // Release for 0.8 s
+        inp.steer = 0.0
+        for _ in 0..<96 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        var dYaw = s.yaw - startYaw
+        while dYaw > .pi { dYaw -= 2 * .pi }
+        while dYaw < -.pi { dYaw += 2 * .pi }
+        let dYawDeg = dYaw * 180.0 / .pi
+        print(String(format: "100 mph 0.12s key tap -> dYaw=%.1f deg, final yawRate=%.2f rad/s, latG=%.2f", dYawDeg, s.yawRate, s.latG))
+        XCTAssertGreaterThan(dYawDeg, 0.3, "Tap must steer right noticeably")
+        XCTAssertLessThan(dYawDeg, 14.0, "Brief key tap at 100 mph must not snap into grandstand")
+        XCTAssertLessThan(abs(s.yawRate), 0.25, "Car must settle smoothly after key release")
+    }
 }

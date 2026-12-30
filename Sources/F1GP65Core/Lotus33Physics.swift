@@ -15,6 +15,10 @@ public struct DriverInput: Sendable {
     public var shiftDown: Bool = false
     /// Computer-assisted steering (gentler damping for digital keyboard)
     public var casEnabled: Bool = false
+    /// True when steering comes from digital keys (uses smooth ramp & fast self-centering)
+    public var digitalSteer: Bool = false
+    /// Optional faster steering key modifier (Space)
+    public var fastSteer: Bool = false
 
     public init() {}
 }
@@ -47,6 +51,7 @@ public struct CarPhysicsState: Sendable {
     public var throttleApplied: Double = 0
     public var brakeApplied: Double = 0
     public var steerWheelAngle: Double = 0 // radians at road wheels (positive = right)
+    public var steerInputSmoothed: Double = 0 // -1..+1 smoothed driver steering input
     public var visualSteerRatio: Double = 0 // -1..+1 for steering wheel sprite
 
     // Track projection & feedback
@@ -254,12 +259,38 @@ public enum Lotus33Physics {
         s.throttleApplied += (thTarget - s.throttleApplied) * min(1, dt * 18.0)
         s.brakeApplied += (brTarget - s.brakeApplied) * min(1, dt * 16.0)
 
-        // Steering input + speed-sensitive steering weight + optional CAS gentle damping
-        let shapedSteer = shapeSteer(input.steer)
-        let targetWheel = shapedSteer * maxSteerAngle
-        let steerResp = input.casEnabled ? 7.5 : 11.5
-        s.steerWheelAngle += (targetWheel - s.steerWheelAngle) * min(1, dt * steerResp)
-        s.visualSteerRatio = s.steerWheelAngle / maxSteerAngle
+        // Steering input: smooth ramp for digital keyboard keys + speed-sensitive lock for controllable high-speed tracking
+        let rawSteer = max(-1.0, min(1.0, input.steer))
+        if input.digitalSteer {
+            if abs(rawSteer) < 0.01 {
+                // Fast self-centering when key released
+                let recenterRate = 7.5
+                s.steerInputSmoothed *= exp(-recenterRate * dt)
+                if abs(s.steerInputSmoothed) < 0.005 { s.steerInputSmoothed = 0 }
+            } else {
+                // Gentle ramp on tap (0.1s tap -> ~0.24 steer -> crisp tiny line trim), faster with Space
+                let rampRate = input.fastSteer ? 4.2 : 2.3
+                let step = rawSteer > s.steerInputSmoothed ? rampRate * dt : -rampRate * dt
+                let next = s.steerInputSmoothed + step
+                if (rawSteer > s.steerInputSmoothed && next >= rawSteer) || (rawSteer < s.steerInputSmoothed && next <= rawSteer) {
+                    s.steerInputSmoothed = rawSteer
+                } else {
+                    s.steerInputSmoothed = next
+                }
+            }
+        } else {
+            let shaped = shapeSteer(rawSteer)
+            s.steerInputSmoothed += (shaped - s.steerInputSmoothed) * min(1.0, dt * 11.0)
+        }
+
+        // Map smoothed input (-1..+1) to speed-sensitive front wheel lock so a key touch at 120 mph stays on the tarmac
+        let shapedForLock = input.digitalSteer ? (s.steerInputSmoothed * (0.45 + 0.55 * abs(s.steerInputSmoothed))) : s.steerInputSmoothed
+        let vSteer = max(7.0, abs(s.vz))
+        let maxLatTarget = 1.65 * gravity
+        let speedLock = min(maxSteerAngle, atan(wheelbase * maxLatTarget / (vSteer * vSteer)) + 0.020)
+        let targetWheel = shapedForLock * speedLock
+        s.steerWheelAngle += (targetWheel - s.steerWheelAngle) * min(1.0, dt * 16.0)
+        s.visualSteerRatio = s.steerInputSmoothed
 
         // Starter motor & engine start
         if !s.engineRunning {
@@ -360,8 +391,12 @@ public enum Lotus33Physics {
         let fzReqFront = fzBrakeFront
         let fzReqRear = driveForceRear + fzBrakeRear
 
-        // Slip angles (regularized at very low speed so the car settles smoothly when stopped)
-        let vAbs = max(abs(s.vz), 1.8)
+        // Tyre lateral forces MUST fade smoothly to zero when stationary (never move/rotate a parked car when turning the wheel!)
+        let groundSpeed = hypot(s.vx, s.vz)
+        let lateralSpeedScale = groundSpeed < 0.15 ? 0.0 : min(1.0, (groundSpeed - 0.15) / 1.85)
+
+        // Slip angles (regularized at very low speed)
+        let vAbs = max(abs(s.vz), 2.5)
         let alphaFront = atan2(s.vx + s.yawRate * frontCG, vAbs) - s.steerWheelAngle * (s.vz >= -0.5 ? 1.0 : -1.0)
         let alphaRear = atan2(s.vx - s.yawRate * rearCG, vAbs)
 
@@ -374,27 +409,30 @@ public enum Lotus33Physics {
         // Combine longitudinal demand with remaining lateral capacity (friction ellipse)
         let fzFrontAct = max(-maxFrontLong, min(maxFrontLong, fzReqFront))
         let frontRemain = sqrt(max(0.0, 1.0 - pow(fzFrontAct / max(maxFrontLong, 1.0), 2)))
-        var fxFront = -biasPlyLateral(alphaFront) * maxFrontLat * max(0.28, frontRemain)
+        var fxFront = -biasPlyLateral(alphaFront) * maxFrontLat * max(0.32, frontRemain) * lateralSpeedScale
 
         let fzRearAct = max(-maxRearLong, min(maxRearLong, fzReqRear))
         let rearRemain = sqrt(max(0.0, 1.0 - pow(fzRearAct / max(maxRearLong, 1.0), 2)))
         // Power-oversteer: heavy throttle near rear grip limit gently unloads lateral grip
-        let powerOversteer = (s.throttleApplied > 0.65 && fzReqRear > maxRearLong * 0.72) ? 0.78 : 1.0
-        var fxRear = -biasPlyLateral(alphaRear) * maxRearLat * max(0.22, rearRemain) * powerOversteer
+        let powerOversteer = (s.throttleApplied > 0.72 && fzReqRear > maxRearLong * 0.78) ? 0.84 : 1.0
+        var fxRear = -biasPlyLateral(alphaRear) * maxRearLat * max(0.28, rearRemain) * powerOversteer * lateralSpeedScale
 
-        // Smooth low-speed stopping without jitter
-        if abs(s.vz) < 1.2 && s.throttleApplied < 0.05 && s.brakeApplied > 0.05 {
+        // Smooth standstill clamp (no creep, no phantom steering yaw while parked)
+        if groundSpeed < 0.25 && abs(fzReqRear) < 80.0 && s.throttleApplied < 0.05 {
+            s.vx = 0; s.vz = 0; s.yawRate = 0
+            fxFront = 0; fxRear = 0
+        } else if abs(s.vz) < 1.2 && s.throttleApplied < 0.05 && s.brakeApplied > 0.05 {
             s.vx *= exp(-12.0 * dt)
             s.vz *= exp(-12.0 * dt)
-            s.yawRate *= exp(-12.0 * dt)
+            s.yawRate *= exp(-14.0 * dt)
             fxFront = 0; fxRear = 0
         }
 
-        // CAS gentle yaw stability assist (only when enabled, e.g. keyboard mode)
-        if input.casEnabled && abs(s.vz) > 8.0 {
-            let dampYaw = -s.yawRate * 320.0
-            fxFront += dampYaw * 0.35
-            fxRear -= dampYaw * 0.35
+        // CAS gentle yaw stability assist (helps digital keyboard keep clean drift lines without snap-spins)
+        var extraYawDamp = 0.0
+        if groundSpeed > 3.0 {
+            let dampCoeff = input.casEnabled ? 1150.0 : 280.0
+            extraYawDamp = -s.yawRate * dampCoeff
         }
 
         // Slip intensity for audio / rumble
@@ -418,7 +456,7 @@ public enum Lotus33Physics {
 
         let totalFx = fxFrontBody + fxRear + fDragX
         let totalFz = fzFrontBody + fzRearAct + fDragZ + fRollZ + fSlopeZ
-        let yawTorque = frontCG * fxFrontBody - rearCG * fxRear
+        let yawTorque = frontCG * fxFrontBody - rearCG * fxRear + extraYawDamp
 
         // Car-frame equations of motion (with rotating-frame Coriolis terms)
         let ax = totalFx / mass - s.yawRate * s.vz
