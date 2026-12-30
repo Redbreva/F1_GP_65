@@ -85,13 +85,13 @@ Adjusts the relative roll stiffness (and therefore lateral mechanical grip split
 | Throttle | `S` or `↑` | `R2` / `RT` |
 | Brake | `A` or `↓` | `L2` / `LT` |
 | Steer | `L` `;` or `←` `→` (hold `Space` for full lock) | Left stick |
-| Gear up / down | `Q` / `Tab` | — *(or map via keyboard)* |
+| Gear up / down | `Q` / `Tab` | `R1`/`RB` or `Circle`/`B` (up), `L1`/`LB` or `Square`/`X` (down) |
 | Starter motor | `T` (hold ~0.7 s to catch) | `Y` / `Triangle` |
-| Pause | `F2` or `P` | — |
+| Pause | `F2` or `P` | `Options` / `Menu` (`Cross`/`A` resumes) |
 | Sound on / off | `F3` | — |
-| Pit setup (3 sliders) | `F4` (or `Esc`) | — |
-| Racing line (Practice) | `F5`, `C`, or `R` | — |
-| Track map | `F6` or `M` | — |
+| Pit setup (3 sliders) | `F4` (or `Esc`) | D-pad / stick (`Y`/`Triangle` resets to recommended) |
+| Racing line (Practice) | `F5`, `C`, or `R` | D-pad `↑` |
+| Track map | `F6` or `M` | D-pad `↓` |
 | Watch Demo lap | `F7` | — |
 | Keyboard / Pad | `F8` | — |
 | End Qualifying / Retire | `F9` | — |

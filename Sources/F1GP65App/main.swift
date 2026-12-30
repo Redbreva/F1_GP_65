@@ -262,6 +262,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingShiftUp = false
     private var pendingShiftDown = false
     private var joystickMode = false
+    private var userChoseInputMode = false
+
+    // Controller edge tracking (so buttons fire once per press, not 60x/sec)
+    private var padPrevGearUp = false
+    private var padPrevGearDown = false
+    private var padPrevConfirm = false
+    private var padPrevBack = false
+    private var padPrevPause = false
+    private var padPrevUp = false
+    private var padPrevDown = false
+    private var padPrevLeft = false
+    private var padPrevRight = false
+    private var padRepeatTimer = 0.0
+    private var padHadController = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenus()
@@ -338,6 +352,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dt = min(0.05, now - lastTime)
         lastTime = now
 
+        sharedControllerMonitor.refreshController()
+        let connected = hasController
+        if connected && !padHadController && !userChoseInputMode {
+            joystickMode = true // Auto-select controller when plugged in / awake
+        } else if !connected && joystickMode {
+            joystickMode = false
+            if sim.screen == .racing && !sim.paused && !sim.demoActive {
+                sim.paused = true
+            }
+        }
+        padHadController = connected
+
+        pollControllerButtons(dt: dt)
+
         var input = gatherInput()
         input.shiftUp = pendingShiftUp; pendingShiftUp = false
         input.shiftDown = pendingShiftDown; pendingShiftDown = false
@@ -351,6 +379,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         renderer.render(sim: sim, joystickMode: joystickMode)
         view.needsDisplay = true
+    }
+
+    private func pollControllerButtons(dt: Double) {
+        guard let pad = GCController.controllers().first?.extendedGamepad else {
+            padPrevGearUp = false; padPrevGearDown = false
+            padPrevConfirm = false; padPrevBack = false; padPrevPause = false
+            padPrevUp = false; padPrevDown = false; padPrevLeft = false; padPrevRight = false
+            padRepeatTimer = 0
+            return
+        }
+
+        // Gear shifts (R1/RB or Circle/B = up, L1/LB or Square/X = down)
+        let gUp = pad.rightShoulder.isPressed || pad.buttonB.isPressed
+        let gDown = pad.leftShoulder.isPressed || pad.buttonX.isPressed
+        let confirm = pad.buttonA.isPressed
+        let back = pad.buttonB.isPressed
+        let pauseBtn = pad.buttonMenu.isPressed
+
+        // Menu/setup navigation via D-pad or left stick
+        let stickX = pad.leftThumbstick.xAxis.value
+        let stickY = pad.leftThumbstick.yAxis.value
+        let up = pad.dpad.up.isPressed || stickY > 0.65
+        let down = pad.dpad.down.isPressed || stickY < -0.65
+        let left = pad.dpad.left.isPressed || stickX < -0.65
+        let right = pad.dpad.right.isPressed || stickX > 0.65
+
+        if sim.screen == .racing {
+            if gUp && !padPrevGearUp { pendingShiftUp = true }
+            if gDown && !padPrevGearDown { pendingShiftDown = true }
+            if pauseBtn && !padPrevPause && !sim.demoActive { sim.paused.toggle() }
+            if sim.paused && confirm && !padPrevConfirm { sim.paused = false }
+            if up && !padPrevUp && sim.phase == .practice { sim.lineMode.cycle() }
+            if down && !padPrevDown { sim.showMap.toggle() }
+        } else {
+            // Smooth repeat for holding left/right on pit setup sliders
+            var fireLeft = left && !padPrevLeft
+            var fireRight = right && !padPrevRight
+            if sim.screen == .pits && (left || right) {
+                padRepeatTimer += dt
+                if padRepeatTimer > 0.30 {
+                    padRepeatTimer -= 0.08
+                    fireLeft = fireLeft || left
+                    fireRight = fireRight || right
+                }
+            } else {
+                padRepeatTimer = 0
+            }
+
+            if up && !padPrevUp { sendMenuNav(keyCode: 126) }
+            if down && !padPrevDown { sendMenuNav(keyCode: 125) }
+            if fireLeft { sendMenuNav(keyCode: 123) }
+            if fireRight { sendMenuNav(keyCode: 124) }
+            if (confirm && !padPrevConfirm) || (pauseBtn && !padPrevPause) {
+                sendMenuNav(keyCode: 49) // Space / Confirm
+            }
+            if back && !padPrevBack && sim.screen != .title {
+                sendMenuNav(keyCode: 53) // Esc / Back
+            }
+            if pad.buttonY.isPressed && sim.screen == .pits {
+                sendMenuNav(keyCode: 15) // R = Recommended setup
+            }
+        }
+
+        padPrevGearUp = gUp
+        padPrevGearDown = gDown
+        padPrevConfirm = confirm
+        padPrevBack = back
+        padPrevPause = pauseBtn
+        padPrevUp = up
+        padPrevDown = down
+        padPrevLeft = left
+        padPrevRight = right
+    }
+
+    private func sendMenuNav(keyCode: UInt16) {
+        if let ev = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+            isARepeat: false, keyCode: keyCode
+        ) {
+            handleMenuKey(ev)
+        }
     }
 
     private func gatherInput() -> DriverInput {
@@ -504,7 +614,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sim.startPractice(demo: true)
             }
         case 8:
-            if hasController { joystickMode.toggle() }
+            if hasController {
+                joystickMode.toggle()
+                userChoseInputMode = true
+            }
         case 9:
             if sim.screen == .racing {
                 if sim.phase == .qualifying { sim.finishQualifyingAndShowGrid() }
