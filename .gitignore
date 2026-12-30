@@ -1,0 +1,11 @@
+.build/
+.DS_Store
+dist/
+*.app
+*.dmg
+*.zip
+*.pdf
+__pycache__/
+*.pyc
+* 2.*
+* 2
