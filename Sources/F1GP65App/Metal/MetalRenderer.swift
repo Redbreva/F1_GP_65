@@ -487,18 +487,93 @@ final class MetalRenderer {
 
     private func drawVintageDials(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
         let p = sim.player
-        let r: CGFloat = min(56, h * 0.078)
-        let y = h - r - 20
-        drawSmiths(ctx: ctx, cx: 24 + r, cy: y, r: r, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
-        drawSmiths(ctx: ctx, cx: w - 24 - r, cy: y, r: r, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF")
-        // Clean ivory gear knob badge beside tachometer
-        let gx = w - 24 - r * 2 - 34, gy = y + r - 24
-        ctx.setFillColor(CGColor(red: 0.93, green: 0.90, blue: 0.78, alpha: 0.94))
-        ctx.fillEllipse(in: CGRect(x: gx - 20, y: gy - 20, width: 40, height: 40))
-        ctx.setStrokeColor(CGColor(red: 0.25, green: 0.23, blue: 0.20, alpha: 0.95))
-        ctx.setLineWidth(2.5)
-        ctx.strokeEllipse(in: CGRect(x: gx - 20, y: gy - 20, width: 40, height: 40))
-        drawString(ctx, p.gearDisplay, x: gx - 6.5, y: gy - 12, size: 22, bold: true, color: NSColor(white: 0.08, alpha: 1))
+        // Always anchored to screen centre (cx = w * 0.5) so Speed, Gear & Revs sit together
+        // in one glance right beside the steering wheel — even on ultrawide Full Screen displays!
+        let cx = w * 0.5
+        let scale = max(0.82, min(1.18, h / 768.0))
+        let r: CGFloat = 58.0 * scale
+        let dashW: CGFloat = 468.0 * scale
+        let dashH: CGFloat = 136.0 * scale
+        let dashX = cx - dashW * 0.5
+        let dashY = h - dashH + 10.0 * scale
+        let dialY = h - r - 12.0 * scale
+
+        // Sculpted dark-brushed-aluminium & padded BRG leather Lotus 33 dashboard cowl
+        let cowl = CGPath(roundedRect: CGRect(x: dashX, y: dashY, width: dashW, height: dashH + 20), cornerWidth: 34 * scale, cornerHeight: 34 * scale, transform: nil)
+        ctx.setFillColor(CGColor(red: 0.06, green: 0.075, blue: 0.07, alpha: 0.90))
+        ctx.addPath(cowl); ctx.fillPath()
+        // Subtle brushed aluminium upper highlight rim
+        ctx.setStrokeColor(CGColor(red: 0.72, green: 0.75, blue: 0.74, alpha: 0.65))
+        ctx.setLineWidth(2.4 * scale)
+        ctx.addPath(cowl); ctx.strokePath()
+        // Inner stitched brass/olive trim line
+        let inner = CGPath(roundedRect: CGRect(x: dashX + 7 * scale, y: dashY + 7 * scale, width: dashW - 14 * scale, height: dashH + 12), cornerWidth: 28 * scale, cornerHeight: 28 * scale, transform: nil)
+        ctx.setStrokeColor(CGColor(red: 0.22, green: 0.34, blue: 0.25, alpha: 0.55))
+        ctx.setLineWidth(1.2 * scale)
+        ctx.addPath(inner); ctx.strokePath()
+
+        // Vintage corner rivets + toggle switches flanking the centre gear badge
+        let rivetCol = CGColor(red: 0.74, green: 0.76, blue: 0.78, alpha: 0.85)
+        for rx in [dashX + 24 * scale, dashX + dashW - 24 * scale] {
+            for ry in [dashY + 24 * scale, h - 18 * scale] {
+                ctx.setFillColor(rivetCol)
+                ctx.fillEllipse(in: CGRect(x: rx - 2.5 * scale, y: ry - 2.5 * scale, width: 5 * scale, height: 5 * scale))
+            }
+        }
+
+        // Left: Smiths 0–180 MPH Speedometer
+        drawSmiths(ctx: ctx, cx: cx - 152.0 * scale, cy: dialY, r: r, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
+        // Right: Smiths 0–11,000 RPM Tachometer
+        drawSmiths(ctx: ctx, cx: cx + 152.0 * scale, cy: dialY, r: r, value: p.rpm, maxValue: 11000, redStart: 10000, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF")
+
+        // High-visibility ivory Gear Badge dead-centre between Speedo & Tach (impossible to miss!)
+        let gr: CGFloat = 29.0 * scale
+        let gy = dialY - 6.0 * scale
+        ctx.setFillColor(CGColor(red: 0.16, green: 0.18, blue: 0.18, alpha: 0.95))
+        ctx.fillEllipse(in: CGRect(x: cx - gr - 4 * scale, y: gy - gr - 4 * scale, width: (gr + 4 * scale) * 2, height: (gr + 4 * scale) * 2))
+        ctx.setFillColor(CGColor(red: 0.94, green: 0.90, blue: 0.78, alpha: 0.98))
+        ctx.fillEllipse(in: CGRect(x: cx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
+        ctx.setStrokeColor(CGColor(red: 0.22, green: 0.20, blue: 0.18, alpha: 0.95))
+        ctx.setLineWidth(2.6 * scale)
+        ctx.strokeEllipse(in: CGRect(x: cx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
+        let gStr = p.gearDisplay
+        drawString(ctx, gStr, x: cx - 8.5 * scale, y: gy - 16.5 * scale, size: 30 * scale, bold: true, color: NSColor(white: 0.08, alpha: 1))
+        drawString(ctx, "GEAR", x: cx - 13.0 * scale, y: gy + gr + 6 * scale, size: 10 * scale, bold: true, color: NSColor(red: 0.80, green: 0.82, blue: 0.78, alpha: 0.9))
+
+        // Shift-light warning jewel above gear badge (amber 9,400+, bright red 10,100+)
+        let slY = dashY + 18.0 * scale
+        let slR: CGFloat = 7.0 * scale
+        let slCol: CGColor
+        if !p.engineRunning {
+            slCol = CGColor(red: 0.35, green: 0.12, blue: 0.10, alpha: 0.85) // ignition lamp dull red
+        } else if p.rpm >= 10100 {
+            slCol = CGColor(red: 1.0, green: 0.16, blue: 0.10, alpha: 1.0)
+        } else if p.rpm >= 9400 {
+            slCol = CGColor(red: 0.98, green: 0.74, blue: 0.12, alpha: 1.0)
+        } else {
+            slCol = CGColor(red: 0.14, green: 0.26, blue: 0.16, alpha: 0.9)
+        }
+        ctx.setFillColor(CGColor(red: 0.72, green: 0.74, blue: 0.76, alpha: 0.9))
+        ctx.fillEllipse(in: CGRect(x: cx - slR - 2, y: slY - slR - 2, width: (slR + 2) * 2, height: (slR + 2) * 2))
+        ctx.setFillColor(slCol)
+        ctx.fillEllipse(in: CGRect(x: cx - slR, y: slY - slR, width: slR * 2, height: slR * 2))
+
+        // Engine-running / oil-pressure green telltale jewel (left of shift light) & brake lamp (right)
+        let jL = cx - 44 * scale, jR = cx + 44 * scale
+        let jr: CGFloat = 5.0 * scale
+        ctx.setFillColor(p.engineRunning ? CGColor(red: 0.22, green: 0.82, blue: 0.36, alpha: 0.95) : CGColor(red: 0.85, green: 0.20, blue: 0.16, alpha: 0.95))
+        ctx.fillEllipse(in: CGRect(x: jL - jr, y: slY - jr, width: jr * 2, height: jr * 2))
+        ctx.setFillColor(p.brakeApplied > 0.15 ? CGColor(red: 0.96, green: 0.56, blue: 0.12, alpha: 0.95) : CGColor(red: 0.22, green: 0.18, blue: 0.12, alpha: 0.85))
+        ctx.fillEllipse(in: CGRect(x: jR - jr, y: slY - jr, width: jr * 2, height: jr * 2))
+
+        // Compact digital RPM bar flanking the gear badge so upshifts catch in peripheral vision
+        let barW: CGFloat = 46 * scale, barH: CGFloat = 6 * scale
+        let barX = cx - barW * 0.5, barY = gy + gr + 22 * scale
+        ctx.setFillColor(CGColor(red: 0.14, green: 0.16, blue: 0.16, alpha: 0.9))
+        ctx.fill(CGRect(x: barX, y: barY, width: barW, height: barH))
+        let uRPM = CGFloat(max(0, min(1, p.rpm / 10600.0)))
+        ctx.setFillColor(p.rpm >= 10100 ? CGColor(red: 1.0, green: 0.20, blue: 0.14, alpha: 1) : (p.rpm >= 9200 ? CGColor(red: 0.98, green: 0.78, blue: 0.18, alpha: 1) : CGColor(red: 0.28, green: 0.80, blue: 0.44, alpha: 1)))
+        ctx.fill(CGRect(x: barX, y: barY, width: barW * uRPM, height: barH))
     }
 
     private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String) {

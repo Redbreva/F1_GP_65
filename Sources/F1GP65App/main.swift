@@ -53,6 +53,10 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
     sim.startPractice(demo: true)
     for _ in 0..<260 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
     snap("03_silverstone_cockpit", .cockpit)
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("03_silverstone_cockpit_wide.png"))
+        print("Saved 03_silverstone_cockpit_wide.png (1600x900)")
+    }
     // Snap right at a tight Brands Hatch corner (Druids ~ idx 140) to inspect tarmac/rubber groove alignment
     sim.loadTrack(.brandsHatch)
     sim.startPractice(demo: false)
