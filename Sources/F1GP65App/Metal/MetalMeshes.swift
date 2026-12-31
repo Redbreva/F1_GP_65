@@ -313,7 +313,7 @@ struct Lotus33Meshes {
 
         // 6. 3D 3-spoke walnut wood-rim steering wheel (in XY plane facing -Z driver)
         let swB = MeshBuilder()
-        swB.torusZ(center: .zero, majorR: 0.145, minorR: 0.013, majorSegs: 36, minorSegs: 12, col: SIMD4(0.32, 0.14, 0.04, 1), mat: MatID.wood, roughness: 0.18)
+        swB.torusZ(center: .zero, majorR: 0.145, minorR: 0.0095, majorSegs: 40, minorSegs: 12, col: SIMD4(0.32, 0.14, 0.04, 1), mat: MatID.wood, roughness: 0.18)
         for ang in [Float(0.10), Float(.pi - 0.10), Float(-.pi * 0.5)] {
             let p1 = SIMD3<Float>(cos(ang) * 0.14, sin(ang) * 0.14, 0)
             swB.tube(from: SIMD3(0, 0, -0.004), to: p1, r0: 0.013, r1: 0.011, segs: 8, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.26)

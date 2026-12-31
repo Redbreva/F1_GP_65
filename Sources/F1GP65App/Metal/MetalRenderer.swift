@@ -171,9 +171,10 @@ final class MetalRenderer {
             let shake = p.fenceCrashTimer > 0 ? SIMD3<Float>(sin(Float(p.fenceCrashTimer * 47)) * 0.04, cos(Float(p.fenceCrashTimer * 59)) * 0.03, 0) : .zero
             let bumpY = sin(Float(now * 62.0)) * Float(p.bumpIntensity) * 0.018
             let carPos = SIMD3<Float>(Float(p.x), Float(p.y), Float(p.z))
-            eye = carPos + fwd * (-0.06) + SIMD3(0, 0.85 + bumpY, 0) + shake + right * (Float(p.roll) * 0.25)
+            // Classic reclined Lotus 33 "bathtub" eye position: lower & slightly further back
+            eye = carPos + fwd * (-0.14) + SIMD3(0, 0.72 + bumpY, 0) + shake + right * (Float(p.roll) * 0.25)
             let pitchVal = Float(p.pitch) * 0.72
-            let lookDir = simd_normalize(fwd * cos(pitchVal) + SIMD3<Float>(0, sin(pitchVal) - 0.020, 0))
+            let lookDir = simd_normalize(fwd * cos(pitchVal) + SIMD3<Float>(0, sin(pitchVal) - 0.012, 0))
             targetPt = eye + lookDir * 25.0
             fovY = 0.84 // dramatic low open-wheel wide sightline!
             shadowFocus = carPos + fwd * 18.0
@@ -357,10 +358,12 @@ final class MetalRenderer {
                     livery: .caledonia, steerAngle: 0.14, spin: 0, wheelVisualSteer: 0,
                     hideDriver: true, showCockpitWheel: true, isShadow: false)
         } else {
+            // In Cockpit view, the 3D walnut steering wheel renders in a foreground pass AFTER the binnacle
+            // so the Smiths dials sit authentically BEHIND the turning wheel!
             drawCar(enc: enc, pos: SIMD3(Float(p.x), Float(p.y), Float(p.z)),
                     yaw: Float(p.yaw), pitch: Float(p.pitch), roll: Float(p.roll),
                     livery: .caledonia, steerAngle: Float(p.steerWheelAngle), spin: wheelSpin,
-                    wheelVisualSteer: Float(p.visualSteerRatio), hideDriver: isCockpit, showCockpitWheel: isCockpit, isShadow: false)
+                    wheelVisualSteer: Float(p.visualSteerRatio), hideDriver: isCockpit, showCockpitWheel: false, isShadow: false)
             for r in sim.rivals where !r.retired {
                 let d = hypot(r.x - Double(eye.x), r.z - Double(eye.z))
                 if d > 420 { continue }
@@ -384,7 +387,7 @@ final class MetalRenderer {
             }
         }
 
-        // 3. Crisp translucent 2D HUD / Smiths Gauges / Glass Menu overlay
+        // 3. Crisp translucent 2D HUD / Smiths Binnacle / Menu overlay (drawn BEHIND the foreground 3D wheel!)
         if renderOverlay, let tex = buildHUDTexture(sim: sim, width: width, height: height, isCockpit: isCockpit) {
             enc.setRenderPipelineState(hudPipe)
             enc.setDepthStencilState(depthReadOnly)
@@ -393,6 +396,36 @@ final class MetalRenderer {
         }
 
         enc.endEncoding()
+
+        // 4. Foreground 3D Walnut Steering Wheel Pass (Cockpit only — depth-cleared so it turns IN FRONT of the binnacle!)
+        if isCockpit && !sim.cleanHUD {
+            let fgDesc = MTLRenderPassDescriptor()
+            fgDesc.colorAttachments[0].texture = target
+            fgDesc.colorAttachments[0].loadAction = .load
+            fgDesc.colorAttachments[0].storeAction = .store
+            fgDesc.depthAttachment.texture = depthTex
+            fgDesc.depthAttachment.loadAction = .clear
+            fgDesc.depthAttachment.storeAction = .dontCare
+            fgDesc.depthAttachment.clearDepth = 1.0
+            if let fEnc = cmd.makeRenderCommandEncoder(descriptor: fgDesc) {
+                fEnc.setRenderPipelineState(pbrPipe)
+                fEnc.setDepthStencilState(depthState)
+                fEnc.setVertexBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                fEnc.setFragmentBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                fEnc.setFragmentTexture(shadowTex, index: 0)
+
+                // View-aligned 3D walnut steering wheel framing the Smiths binnacle cleanly BEHIND it:
+                // arch sweeps above the cowl/dials so Speedo, Gear badge, 12-o'clock Tach & GRIP lamp remain clear.
+                let bodyM = M4.modelMatrix(pos: SIMD3(Float(p.x), Float(p.y), Float(p.z)), yaw: Float(p.yaw), pitch: Float(p.pitch), roll: Float(p.roll))
+                let swM = bodyM * M4.translation(SIMD3(0, 0.455, 0.25)) * M4.rotPitch(-0.18) * M4.rotRoll(-Float(p.visualSteerRatio) * 1.45) * M4.scale(SIMD3(1.38, 1.38, 1.0))
+                var swu = DrawUniforms(model: swM, tint: .zero, params: .zero)
+                fEnc.setVertexBuffer(carMeshes.steeringWheel.buffer, offset: 0, index: 0)
+                fEnc.setVertexBytes(&swu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                fEnc.setFragmentBytes(&swu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                fEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.steeringWheel.vertexCount)
+                fEnc.endEncoding()
+            }
+        }
     }
 
     // MARK: - Crisp CoreGraphics Overlay Texture (Smiths Gauges + Glass HUD + Menus)
@@ -495,8 +528,8 @@ final class MetalRenderer {
         let dashW: CGFloat = 468.0 * scale
         let dashH: CGFloat = 136.0 * scale
         let dashX = cx - dashW * 0.5
-        let dashY = h - dashH + 10.0 * scale
-        let dialY = h - r - 12.0 * scale
+        let dashY = h - dashH - 12.0 * scale
+        let dialY = h - r - 30.0 * scale
 
         // Sculpted dark-brushed-aluminium & padded BRG leather Lotus 33 dashboard cowl
         let cowl = CGPath(roundedRect: CGRect(x: dashX, y: dashY, width: dashW, height: dashH + 20), cornerWidth: 34 * scale, cornerHeight: 34 * scale, transform: nil)
@@ -515,7 +548,7 @@ final class MetalRenderer {
         // Vintage corner rivets + toggle switches flanking the centre gear badge
         let rivetCol = CGColor(red: 0.74, green: 0.76, blue: 0.78, alpha: 0.85)
         for rx in [dashX + 24 * scale, dashX + dashW - 24 * scale] {
-            for ry in [dashY + 24 * scale, h - 18 * scale] {
+            for ry in [dashY + 24 * scale, dashY + dashH - 18 * scale] {
                 ctx.setFillColor(rivetCol)
                 ctx.fillEllipse(in: CGRect(x: rx - 2.5 * scale, y: ry - 2.5 * scale, width: 5 * scale, height: 5 * scale))
             }
@@ -523,8 +556,8 @@ final class MetalRenderer {
 
         // Left: Smiths 0–180 MPH Speedometer
         drawSmiths(ctx: ctx, cx: cx - 152.0 * scale, cy: dialY, r: r, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
-        // Right: Smiths 0–11,000 RPM Tachometer
-        drawSmiths(ctx: ctx, cx: cx + 152.0 * scale, cy: dialY, r: r, value: p.rpm, maxValue: 11000, redStart: 10000, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF")
+        // Right: Smiths 0–11,000 RPM Tachometer — rotated so redline / optimal upshift (10,200 rpm) points STRAIGHT UP (12 o'clock)!
+        drawSmiths(ctx: ctx, cx: cx + 152.0 * scale, cy: dialY, r: r, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF", redlineAtTwelve: true)
 
         // High-visibility ivory Gear Badge dead-centre between Speedo & Tach (impossible to miss!)
         let gr: CGFloat = 29.0 * scale
@@ -613,15 +646,18 @@ final class MetalRenderer {
         }
     }
 
-    private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String) {
+    private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String, redlineAtTwelve: Bool = false) {
         // Outer chrome bezel
         ctx.setFillColor(CGColor(red: 0.78, green: 0.80, blue: 0.82, alpha: 0.95))
         ctx.fillEllipse(in: CGRect(x: cx - r - 4, y: cy - r - 4, width: (r + 4) * 2, height: (r + 4) * 2))
         // Dark face
         ctx.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.08, alpha: 0.92))
         ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
-        // Ticks
-        let startA: CGFloat = -2.35, sweep: CGFloat = 4.70
+        // Ticks — when `redlineAtTwelve` is true (authentic period Lotus/Smiths mechanic trick!),
+        // rotate the dial so `redStart` (10,200 rpm optimal upshift) points STRAIGHT UP at 12 o'clock (0 rad)!
+        let sweep: CGFloat = 4.70
+        let redFrac = CGFloat(redStart / maxValue)
+        let startA: CGFloat = redlineAtTwelve ? (-sweep * redFrac) : -2.35
         for i in 0...24 {
             let u = Double(i) / 24.0
             let a = startA + sweep * CGFloat(u)
@@ -632,6 +668,14 @@ final class MetalRenderer {
             ctx.move(to: CGPoint(x: cx + sin(a) * (r - 4), y: cy - cos(a) * (r - 4)))
             ctx.addLine(to: CGPoint(x: cx + sin(a) * (r - 4 - len), y: cy - cos(a) * (r - 4 - len)))
             ctx.strokePath()
+        }
+        // Subtle 12 o'clock shift-point triangle mark on rotated tachometer
+        if redlineAtTwelve {
+            ctx.setFillColor(CGColor(red: 0.96, green: 0.24, blue: 0.18, alpha: 0.95))
+            ctx.move(to: CGPoint(x: cx, y: cy - r + 13))
+            ctx.addLine(to: CGPoint(x: cx - 4.5, y: cy - r + 5))
+            ctx.addLine(to: CGPoint(x: cx + 4.5, y: cy - r + 5))
+            ctx.closePath(); ctx.fillPath()
         }
         drawString(ctx, label, x: cx - CGFloat(label.count) * 3.1, y: cy + 12, size: 9.5, bold: true, color: NSColor(white: 0.80, alpha: 1))
         drawString(ctx, readout, x: cx - CGFloat(readout.count) * 4.1, y: cy + 24, size: 13.5, bold: true, color: NSColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1))
