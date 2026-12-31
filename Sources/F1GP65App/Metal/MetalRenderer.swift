@@ -152,6 +152,24 @@ final class MetalRenderer {
         let fovY: Float
         let shadowFocus: SIMD3<Float>
 
+        // Single shared car-local bounce vector (metres) — drives the 3D cockpit eye, foreground 3D steering wheel,
+        // AND the projected 2D dashboard panel in exact mathematical lockstep so the entire car bounces as ONE rigid body!
+        var chassisBumpX: Float = 0
+        var chassisBumpY: Float = 0
+        if isCockpit && sim.screen == .racing && !sim.paused {
+            let speedRatio = Float(min(1.0, abs(p.vz) / 45.0))
+            let crashJolt = p.fenceCrashTimer > 0 ? Float(1.0) : Float(min(1.0, p.impactForce))
+            let kerbY = (p.onKerbLeft || p.onKerbRight) ? Float(sin(p.trackS * 7.2)) * speedRatio * 0.0055 : 0
+            let kerbX = (p.onKerbLeft || p.onKerbRight) ? Float(sin(p.trackS * 7.2)) * speedRatio * 0.0020 : 0
+            let grassY = (p.onGrassLeft || p.onGrassRight) ? Float(sin(now * 58.0) * p.bumpIntensity) * 0.013 : 0
+            let grassX = (p.onGrassLeft || p.onGrassRight) ? Float(cos(now * 43.0) * p.bumpIntensity) * 0.006 : 0
+            let impactX = crashJolt > 0.05 ? Float(sin(now * 47.0)) * crashJolt * 0.020 : 0
+            let impactY = crashJolt > 0.05 ? Float(cos(now * 59.0)) * crashJolt * 0.015 : 0
+            let rpmBuzz = p.engineRunning ? Float(sin(now * 110.0)) * Float(max(0, p.rpm - 3000) / 10000.0) * 0.0006 : 0
+            chassisBumpX = kerbX + grassX + impactX
+            chassisBumpY = kerbY + grassY + impactY + rpmBuzz
+        }
+
         if isShowroom {
             // Live orbiting golden-hour 1965 Lotus 33 showroom ahead of the gantry on the sunlit pit straight!
             let p0 = sim.track.points[sim.track.wrapIndex(5)]
@@ -168,11 +186,10 @@ final class MetalRenderer {
             let cy = cos(Float(p.yaw)), sy = sin(Float(p.yaw))
             let fwd = SIMD3<Float>(sy, 0, cy)
             let right = SIMD3<Float>(cy, 0, -sy)
-            let shake = p.fenceCrashTimer > 0 ? SIMD3<Float>(sin(Float(p.fenceCrashTimer * 47)) * 0.04, cos(Float(p.fenceCrashTimer * 59)) * 0.03, 0) : .zero
-            let bumpY = sin(Float(now * 62.0)) * Float(p.bumpIntensity) * 0.018
             let carPos = SIMD3<Float>(Float(p.x), Float(p.y), Float(p.z))
-            // Classic reclined Lotus 33 "bathtub" eye position: lower & slightly further back
-            eye = carPos + fwd * (-0.14) + SIMD3(0, 0.72 + bumpY, 0) + shake + right * (Float(p.roll) * 0.25)
+            // Classic reclined Lotus 33 "bathtub" eye position: lower & slightly further back.
+            // Subtract chassisBump in car-local space so when the car bounces UP, nose/mirrors/screen/wheel/dash all rise together!
+            eye = carPos + fwd * (-0.14) + SIMD3(0, 0.72 - chassisBumpY, 0) - right * (chassisBumpX - Float(p.roll) * 0.25)
             let pitchVal = Float(p.pitch) * 0.72
             let lookDir = simd_normalize(fwd * cos(pitchVal) + SIMD3<Float>(0, sin(pitchVal) - 0.012, 0))
             targetPt = eye + lookDir * 25.0
@@ -397,25 +414,12 @@ final class MetalRenderer {
         enc.setFragmentBytes(&wsu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.windscreen.vertexCount)
 
-        // Shared physical cockpit bounce offset (kerb chatter, grass bumps, ride-height heave, impacts & subtle V8 tremor)
-        let speedRatio = Float(min(1.0, abs(p.vz) / 45.0))
-        let crashJolt = p.fenceCrashTimer > 0 ? Float(1.0) : Float(min(1.0, p.impactForce))
-        let dashShakeX: CGFloat
-        let dashShakeY: CGFloat
-        if isCockpit && sim.screen == .racing && !sim.paused {
-            let kerbWave = (p.onKerbLeft || p.onKerbRight) ? Float(sin(p.trackS * 7.2)) * speedRatio : 0
-            let grassY = (p.onGrassLeft || p.onGrassRight) ? Float(sin(now * 58.0) * p.bumpIntensity) : 0
-            let grassX = (p.onGrassLeft || p.onGrassRight) ? Float(cos(now * 43.0) * p.bumpIntensity) : 0
-            let rideHeave = Float(min(0.18, p.rideHeight)) * 42.0
-            let rpmBuzz = p.engineRunning ? Float(sin(now * 110.0)) * Float(max(0, p.rpm - 3000) / 10000.0) * 0.9 : 0
-            let impactX = crashJolt > 0.05 ? Float(sin(now * 67.0)) * crashJolt * 10.0 : 0
-            let impactY = crashJolt > 0.05 ? Float(cos(now * 83.0)) * crashJolt * 12.0 : 0
-            let scale = max(0.82, min(1.18, Float(height) / 768.0))
-            dashShakeX = CGFloat((kerbWave * 2.2 + grassX * 6.5 + impactX + rpmBuzz * 0.5) * scale)
-            dashShakeY = CGFloat((kerbWave * 6.5 + grassY * 10.5 - rideHeave + impactY + rpmBuzz) * scale)
-        } else {
-            dashShakeX = 0; dashShakeY = 0
-        }
+        // Exact screen-space projection of the SAME chassisBump used by the 3D eye & steering wheel (dash plane dz ~ 0.56 m),
+        // so the 2D dashboard panel stays mathematically bolted to the 3D monocoque tub & Perspex screen on every bump & crash!
+        let tanHalf = tan(fovY * 0.5)
+        let dashPlaneDist: Float = 0.56
+        let dashShakeX = isCockpit ? CGFloat((chassisBumpX / dashPlaneDist) / (2.0 * tanHalf) * Float(height)) : 0
+        let dashShakeY = isCockpit ? CGFloat(-(chassisBumpY / dashPlaneDist) / (2.0 * tanHalf) * Float(height)) : 0
 
         // 3. Crisp translucent 2D HUD / Smiths Binnacle / Menu overlay (drawn BEHIND the foreground 3D wheel!)
         if renderOverlay, let tex = buildHUDTexture(sim: sim, width: width, height: height, isCockpit: isCockpit, dashShakeX: dashShakeX, dashShakeY: dashShakeY) {
@@ -444,12 +448,10 @@ final class MetalRenderer {
                 fEnc.setFragmentBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
                 fEnc.setFragmentTexture(shadowTex, index: 0)
 
-                // View-aligned 3D steering wheel framing the Smiths binnacle cleanly BEHIND it,
-                // bouncing in unison with the dashboard panel on kerbs, grass, and impacts!
+                // View-aligned 3D steering wheel framing the Smiths binnacle cleanly BEHIND it.
+                // Uses the exact same `bodyM` + `frameU.viewProj` (no separate offset!) so it moves rigidly with the tub & dash!
                 let bodyM = M4.modelMatrix(pos: SIMD3(Float(p.x), Float(p.y), Float(p.z)), yaw: Float(p.yaw), pitch: Float(p.pitch), roll: Float(p.roll))
-                let swOffX = Float(dashShakeX) * 0.0008
-                let swOffY = -Float(dashShakeY) * 0.0010
-                let swM = bodyM * M4.translation(SIMD3(swOffX, 0.455 + swOffY, 0.25)) * M4.rotPitch(-0.18) * M4.rotRoll(-Float(p.visualSteerRatio) * 1.45) * M4.scale(SIMD3(1.38, 1.38, 1.0))
+                let swM = bodyM * M4.translation(SIMD3(0, 0.455, 0.25)) * M4.rotPitch(-0.18) * M4.rotRoll(-Float(p.visualSteerRatio) * 1.45) * M4.scale(SIMD3(1.38, 1.38, 1.0))
                 var swu = DrawUniforms(model: swM, tint: .zero, params: .zero)
                 fEnc.setVertexBuffer(carMeshes.steeringWheel.buffer, offset: 0, index: 0)
                 fEnc.setVertexBytes(&swu, length: MemoryLayout<DrawUniforms>.stride, index: 2)

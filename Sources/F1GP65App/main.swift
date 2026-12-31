@@ -170,28 +170,29 @@ final class PadRumble {
     private var player: CHHapticAdvancedPatternPlayer?
     private weak var engine: CHHapticEngine?
     private var lastHum: Float = 0
-    private var lastSharp: Float = 0.25
     private var lastKnockTime: Double = 0
+    private var lastPulseTime: Double = 0
 
     func play(_ out: RumbleOutput, now: Double = CACurrentMediaTime()) {
         if out.knock > 0.14 && (now - lastKnockTime) > 0.085 {
             lastKnockTime = now
             sharedControllerMonitor.playRumble(
-                impactIntensity: min(1.0, out.knock), impactSharpness: max(0.55, out.sharp),
-                continuousIntensity: min(1.0, out.knock * 0.72), continuousSharpness: 0.45,
+                impactIntensity: min(1.0, out.knock), impactSharpness: 0.80,
+                continuousIntensity: min(1.0, out.knock * 0.72), continuousSharpness: 0.35,
                 duration: 0.11, decayTail: true
             )
         }
         let hum = max(0, min(1, out.continuous))
-        let sharp = max(0.05, min(0.95, out.sharp))
         let motors = sharedControllerMonitor.haptics
         if hum < 0.03 || motors == nil || motors !== engine {
             try? player?.stop(atTime: CHHapticTimeImmediate)
             player = nil
             lastHum = 0
-            return
         }
-        guard let motors else { return }
+        guard hum >= 0.03, let motors else { return }
+        // Proven DualSense steady rumble (matches BBC_Revs/Rumble.swift):
+        // ONLY send .hapticIntensityControl dynamically on a low-sharpness continuous event;
+        // sending .hapticSharpnessControl dynamically breaks DualSense continuous players on macOS!
         do {
             if player == nil {
                 try motors.start()
@@ -199,28 +200,39 @@ final class PadRumble {
                     eventType: .hapticContinuous,
                     parameters: [
                         CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.22),
                     ],
                     relativeTime: 0, duration: 100
                 )
                 let p = try motors.makeAdvancedPlayer(with: CHHapticPattern(events: [ev], parameters: []))
                 p.loopEnabled = true
-                try p.sendParameters([
-                    CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0),
-                    CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: sharp, relativeTime: 0),
-                ], atTime: CHHapticTimeImmediate)
+                try send(hum, p)
                 try p.start(atTime: CHHapticTimeImmediate)
-                player = p; engine = motors; lastHum = hum; lastSharp = sharp
-            } else if abs(hum - lastHum) > 0.025 || abs(sharp - lastSharp) > 0.08 {
-                try player?.sendParameters([
-                    CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0),
-                    CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: sharp, relativeTime: 0),
-                ], atTime: CHHapticTimeImmediate)
-                lastHum = hum; lastSharp = sharp
+                player = p; engine = motors; lastHum = hum
+            } else if abs(hum - lastHum) > 0.02, let player {
+                try send(hum, player)
+                lastHum = hum
             }
         } catch {
             player = nil
+            lastHum = 0
+            // Guaranteed fallback via one-shot DualSense rumble pulse if advanced player fails
+            if (now - lastPulseTime) > 0.11 {
+                lastPulseTime = now
+                sharedControllerMonitor.playRumble(
+                    impactIntensity: hum * 0.45, impactSharpness: 0.35,
+                    continuousIntensity: hum, continuousSharpness: 0.22,
+                    duration: 0.13, decayTail: false
+                )
+            }
         }
+    }
+
+    private func send(_ hum: Float, _ p: CHHapticAdvancedPatternPlayer) throws {
+        try p.sendParameters(
+            [CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0)],
+            atTime: CHHapticTimeImmediate
+        )
     }
 }
 

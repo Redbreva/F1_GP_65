@@ -25,14 +25,20 @@ public enum RoadFeel {
         let gLoad = speedMPH > 12.0 ? max(hypot(player.latG, player.longG * 0.65) / 1.25, max(player.frontSlip, player.rearSlip)) : 0.0
         var gHum: Float = 0
         var gSharp: Float = 0
+        var gKnock: Float = 0
         if gLoad >= 0.90 {
             let u = Float(min(1.0, (gLoad - 0.90) / 0.25))
-            gHum = 0.62 + 0.32 * u
-            gSharp = 0.72 + 0.18 * u
+            gHum = 0.72 + 0.28 * u
+            gSharp = 0.65 + 0.20 * u
+            // Subtle tyre-scrub chatter pulses on the absolute limit so DualSense feels it unmistakably
+            let chatter = sin(player.trackS * 5.2)
+            if chatter > 0.65 {
+                gKnock = 0.28 + 0.20 * u
+            }
         } else if gLoad >= 0.72 {
             let u = Float((gLoad - 0.72) / 0.18)
-            gHum = 0.24 + 0.28 * u
-            gSharp = 0.42 + 0.22 * u
+            gHum = 0.36 + 0.30 * u
+            gSharp = 0.42 + 0.18 * u
         }
 
         // (b) Kerb rumble strips — rhythmic tyre chatter synced with distance along track
@@ -52,7 +58,7 @@ public enum RoadFeel {
             ? Float(min(0.88, 0.28 + player.bumpIntensity * 0.60 + 0.18 * Double(speedFrac)))
             : 0
 
-        let knock: Float = max(Float(min(1.0, player.impactForce)), kerbKnock)
+        let knock: Float = max(Float(min(1.0, player.impactForce)), max(kerbKnock, gKnock))
         let continuous = min(1.0, max(gHum, max(grass, kerbHum)))
         let sharp: Float
         if gHum >= grass && gHum >= kerbHum {
