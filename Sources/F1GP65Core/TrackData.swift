@@ -2,6 +2,7 @@ import Foundation
 
 public enum TrackID: String, CaseIterable, Codable, Sendable {
     case silverstone = "Silverstone"
+    case silverstone65 = "Silverstone65"
     case brandsHatch = "BrandsHatch"
     case oultonPark = "OultonPark"
     case snetterton = "Snetterton"
@@ -9,6 +10,7 @@ public enum TrackID: String, CaseIterable, Codable, Sendable {
     public var displayName: String {
         switch self {
         case .silverstone: return "Silverstone"
+        case .silverstone65: return "Silverstone 65"
         case .brandsHatch: return "Brands Hatch"
         case .oultonPark: return "Oulton Park"
         case .snetterton: return "Snetterton"
@@ -18,6 +20,7 @@ public enum TrackID: String, CaseIterable, Codable, Sendable {
     public var shortName: String {
         switch self {
         case .silverstone: return "SIL"
+        case .silverstone65: return "S65"
         case .brandsHatch: return "BRH"
         case .oultonPark: return "OUL"
         case .snetterton: return "SNE"
@@ -309,6 +312,16 @@ public final class TrackData: @unchecked Sendable {
                 TrackCorner(name: "Club", fractionStart: 0.63, fractionEnd: 0.70, gearHint: 3, note: "Late apex right onto the straight."),
                 TrackCorner(name: "Abbey", fractionStart: 0.78, fractionEnd: 0.84, gearHint: 4, note: "Sweeping left with subtle crest."),
                 TrackCorner(name: "Woodcote", fractionStart: 0.90, fractionEnd: 0.97, gearHint: 4, note: "Fast drift onto the pit straight."),
+            ]
+        case .silverstone65:
+            return [
+                TrackCorner(name: "Copse", fractionStart: 0.07, fractionEnd: 0.12, gearHint: 4, note: "Fast right onto Maggotts."),
+                TrackCorner(name: "Becketts", fractionStart: 0.26, fractionEnd: 0.32, gearHint: 2, note: "Classic outer triangle right-hander."),
+                TrackCorner(name: "Chapel Curve", fractionStart: 0.35, fractionEnd: 0.39, gearHint: 4, note: "Flat-out launch onto Hangar Straight."),
+                TrackCorner(name: "Stowe", fractionStart: 0.53, fractionEnd: 0.58, gearHint: 3, note: "Fast sweeping right — no Vale chicane."),
+                TrackCorner(name: "Club", fractionStart: 0.65, fractionEnd: 0.71, gearHint: 3, note: "Wide right onto Abbey Straight."),
+                TrackCorner(name: "Abbey", fractionStart: 0.77, fractionEnd: 0.82, gearHint: 4, note: "Sweeping left up Farm Straight."),
+                TrackCorner(name: "Woodcote", fractionStart: 0.93, fractionEnd: 0.98, gearHint: 5, note: "Flat-out drift onto the pit straight."),
             ]
         case .brandsHatch:
             return [

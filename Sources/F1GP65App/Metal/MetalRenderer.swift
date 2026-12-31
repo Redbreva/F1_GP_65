@@ -871,26 +871,34 @@ final class MetalRenderer {
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
             drawString(ctx, "SELECT CIRCUIT", x: w * 0.5 - 135, y: 40, size: 38, bold: true, color: gold)
             let ids = TrackID.allCases
-            let cw: CGFloat = min(410, (w - 96) * 0.5), ch: CGFloat = min(215, (h - 200) * 0.5)
-            let gap: CGFloat = 24
-            let sx = (w - (cw * 2 + gap)) * 0.5, sy: CGFloat = 112
+            let gap: CGFloat = 20
+            let cols = ids.count > 4 ? 3 : 2
+            let rows = (ids.count + cols - 1) / cols
+            let cw: CGFloat = min(380, (w - 84 - CGFloat(cols - 1) * gap) / CGFloat(cols))
+            let ch: CGFloat = min(215, (h - 210 - CGFloat(rows - 1) * gap) / CGFloat(rows))
+            let sy: CGFloat = 116
             for (i, id) in ids.enumerated() {
+                let row = i / cols
+                let col = i % cols
+                let itemsInRow = (row == rows - 1) ? (ids.count - row * cols) : cols
+                let rowW = CGFloat(itemsInRow) * cw + CGFloat(itemsInRow - 1) * gap
+                let x = (w - rowW) * 0.5 + CGFloat(col) * (cw + gap)
+                let y = sy + CGFloat(row) * (ch + gap)
                 let td = TrackData.load(id)
-                let x = sx + CGFloat(i % 2) * (cw + gap), y = sy + CGFloat(i / 2) * (ch + gap)
                 let sel = (i == sim.menuCursor)
                 let cp = CGPath(roundedRect: CGRect(x: x, y: y, width: cw, height: ch), cornerWidth: 12, cornerHeight: 12, transform: nil)
                 ctx.setFillColor(sel ? CGColor(red: 0.10, green: 0.28, blue: 0.17, alpha: 0.88) : CGColor(red: 0.06, green: 0.12, blue: 0.09, alpha: 0.82))
                 ctx.addPath(cp); ctx.fillPath()
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.7))
                 ctx.setLineWidth(sel ? 3 : 1.2); ctx.addPath(cp); ctx.strokePath()
-                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 20, y: y + 22, size: 22, bold: true, color: sel ? gold : cream)
-                drawString(ctx, td.event, x: x + 20, y: y + 56, size: 14, bold: true, color: sage)
-                drawString(ctx, String(format: "%.2f km", td.lengthMetres / 1000), x: x + 20, y: y + 84, size: 13, bold: false, color: cream)
-                drawString(ctx, td.eraNote, x: x + 20, y: y + ch - 42, size: 12, bold: false, color: cream)
+                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 16, y: y + 18, size: 19, bold: true, color: sel ? gold : cream)
+                drawString(ctx, td.event, x: x + 16, y: y + 48, size: 12.5, bold: true, color: sage)
+                drawString(ctx, String(format: "%.2f km · %.1f m wide", td.lengthMetres / 1000, td.roadWidthMetres), x: x + 16, y: y + 72, size: 12, bold: false, color: cream)
+                drawString(ctx, td.eraNote, x: x + 16, y: y + ch - 34, size: 11, bold: false, color: cream)
                 // Outline preview
-                let sc = min(130 / CGFloat(max(1, td.maxX - td.minX)), 110 / CGFloat(max(1, td.maxZ - td.minZ)))
-                let ox = x + cw - 82 - CGFloat(td.minX + td.maxX) * 0.5 * sc
-                let oy = y + 78 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
+                let sc = min(110 / CGFloat(max(1, td.maxX - td.minX)), 96 / CGFloat(max(1, td.maxZ - td.minZ)))
+                let ox = x + cw - 68 - CGFloat(td.minX + td.maxX) * 0.5 * sc
+                let oy = y + 84 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.72, green: 0.78, blue: 0.74, alpha: 0.9))
                 ctx.setLineWidth(2.2)
                 for k in stride(from: 0, to: td.count, by: 4) {
@@ -900,7 +908,7 @@ final class MetalRenderer {
                 }
                 ctx.closePath(); ctx.strokePath()
             }
-            drawString(ctx, "1–4 / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 48, size: 14, bold: true, color: cream)
+            drawString(ctx, "1–5 / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 48, size: 14, bold: true, color: cream)
 
         case .session:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.65))

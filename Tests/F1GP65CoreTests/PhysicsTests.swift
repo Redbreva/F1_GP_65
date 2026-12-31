@@ -3,7 +3,7 @@ import XCTest
 
 final class PhysicsTests: XCTestCase {
     func testPeriodTracksLoad() {
-        XCTAssertEqual(TrackID.allCases, [.silverstone, .brandsHatch, .oultonPark, .snetterton])
+        XCTAssertEqual(TrackID.allCases, [.silverstone, .silverstone65, .brandsHatch, .oultonPark, .snetterton])
         for id in TrackID.allCases {
             let t = TrackData.load(id)
             XCTAssertGreaterThan(t.lengthMetres, 2500)
@@ -11,6 +11,22 @@ final class PhysicsTests: XCTestCase {
             XCTAssertGreaterThan(t.trees.count, 100)
             print("\(id.rawValue): \(Int(t.lengthMetres))m, width=\(t.roadWidthMetres)m, est=\(t.estimatedLapSeconds)s")
         }
+    }
+
+    func testSilverstone65CleanRoomAccuracyAndDemo() {
+        let t = TrackData.load(.silverstone65)
+        XCTAssertEqual(t.lengthMetres, 4710.6, accuracy: 10.0, "Silverstone 65 should match historic 4.711 km layout")
+        XCTAssertEqual(t.roadWidthMetres, 13.7, accuracy: 0.2)
+        XCTAssertEqual(t.stands.filter { $0.kind == 1 }.count, 4, "1965 pit garages along start/finish straight")
+        XCTAssertGreaterThanOrEqual(t.stands.filter { $0.kind == 0 }.count, 16, "Accurately placed grandstands")
+        let sim = GameSim()
+        sim.loadTrack(.silverstone65)
+        sim.startPractice(demo: true)
+        for _ in 0..<(60 * 15) {
+            sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput())
+        }
+        XCTAssertGreaterThan(sim.totalDistancePlayer, 350.0)
+        XCTAssertEqual(sim.player.fenceCrashTimer, 0.0, "Demo auto-driver should stay on track at Silverstone 65")
     }
 
     func testLotus33PowerAndTorque() {

@@ -582,32 +582,55 @@ struct Track3DMeshes {
             pb.ellipsoid(center: base + SIMD3(-rMain * 0.38, h * 0.70, rMain * 0.22), radii: SIMD3(rMain * 0.66, rMain * 0.56, rMain * 0.64), stacks: 4, slices: 7, col: cBase * SIMD4(1.22, 1.24, 1.02, 1), mat: MatID.foliage, roughness: 0.85)
         }
 
-        // Detailed 3D period grandstands & pit garages
+        // Detailed 3D period grandstands (kind == 0) & 1965 open-bay brick pit garages (kind == 1)
         let brick = SIMD4<Float>(0.50, 0.44, 0.38, 1)
+        let concrete = SIMD4<Float>(0.68, 0.66, 0.60, 1)
+        let pitDark = SIMD4<Float>(0.10, 0.11, 0.12, 1)
         let roof = SIMD4<Float>(0.18, 0.24, 0.20, 1)
         let trim = SIMD4<Float>(0.88, 0.84, 0.66, 1)
+        let pillarCol = SIMD4<Float>(0.24, 0.26, 0.28, 1)
         for st in track.stands {
             let base = SIMD3<Float>(Float(st.x), Float(st.y), Float(st.z))
             let yaw = Float(st.along)
-            pb.box(center: base + SIMD3(0, 2.2, 0), half: SIMD3(12.5, 2.2, 4.6), yaw: yaw, col: brick, mat: MatID.building, roughness: 0.82)
-            // Tiered seating blocks
-            for tier in 0..<3 {
-                let fy = 3.2 + Float(tier) * 1.15
-                let fz = Float(tier) * 0.9 - 0.8
-                let off = M4.rotYaw(yaw) * SIMD4(0, fy, fz, 0)
-                pb.box(center: base + SIMD3(off.x, off.y, off.z), half: SIMD3(12.2, 0.45, 1.8), yaw: yaw, col: SIMD4(0.32, 0.30, 0.28, 1), mat: MatID.building, roughness: 0.85)
+            if st.kind == 1 {
+                // Authentic 1965 low brick-and-concrete pit garages + open bays + flat spectator balcony
+                let rot = M4.rotYaw(yaw)
+                func loc(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> {
+                    let o = rot * SIMD4(x, y, z, 0)
+                    return base + SIMD3(o.x, o.y, o.z)
+                }
+                // Rear brick block + dark open garage bay recess facing -Z (track)
+                pb.box(center: loc(0, 1.85, 1.2), half: SIMD3(11.0, 1.85, 2.2), yaw: yaw, col: brick, mat: MatID.building, roughness: 0.85)
+                pb.box(center: loc(0, 1.45, -1.1), half: SIMD3(10.6, 1.45, 0.8), yaw: yaw, col: pitDark, mat: MatID.building, roughness: 0.92)
+                // 4 brick bay dividers supporting the concrete slab roof
+                for px in [Float(-10.8), Float(-3.6), Float(3.6), Float(10.8)] {
+                    pb.box(center: loc(px, 1.85, -1.6), half: SIMD3(0.32, 1.85, 1.9), yaw: yaw, col: concrete, mat: MatID.building, roughness: 0.80)
+                }
+                // Flat balcony slab + low safety parapet wall + cream racing fascia
+                pb.box(center: loc(0, 3.85, 0.0), half: SIMD3(11.4, 0.28, 3.8), yaw: yaw, col: concrete, mat: MatID.building, roughness: 0.78)
+                pb.box(center: loc(0, 4.35, -3.55), half: SIMD3(11.4, 0.35, 0.16), yaw: yaw, col: trim, mat: MatID.bale, roughness: 0.65)
+                // Pit wall facing the track
+                pb.box(center: loc(0, 0.52, -5.1), half: SIMD3(11.2, 0.52, 0.22), yaw: yaw, col: concrete, mat: MatID.building, roughness: 0.82)
+            } else {
+                pb.box(center: base + SIMD3(0, 2.2, 0), half: SIMD3(12.5, 2.2, 4.6), yaw: yaw, col: brick, mat: MatID.building, roughness: 0.82)
+                // Tiered seating blocks
+                for tier in 0..<3 {
+                    let fy = 3.2 + Float(tier) * 1.15
+                    let fz = Float(tier) * 0.9 - 0.8
+                    let off = M4.rotYaw(yaw) * SIMD4(0, fy, fz, 0)
+                    pb.box(center: base + SIMD3(off.x, off.y, off.z), half: SIMD3(12.2, 0.45, 1.8), yaw: yaw, col: SIMD4(0.32, 0.30, 0.28, 1), mat: MatID.building, roughness: 0.85)
+                }
+                // Grounded steel support pillars so the roof never floats!
+                for px in [Float(-11.8), Float(-4.0), Float(4.0), Float(11.8)] {
+                    let pOff = M4.rotYaw(yaw) * SIMD4(px, 0, -4.4, 0)
+                    let pOffF = M4.rotYaw(yaw) * SIMD4(px, 0, 4.4, 0)
+                    pb.box(center: base + SIMD3(pOff.x, 4.1, pOff.z), half: SIMD3(0.18, 4.1, 0.18), yaw: yaw, col: pillarCol, mat: MatID.metal, metallic: 0.6, roughness: 0.45)
+                    pb.box(center: base + SIMD3(pOffF.x, 4.1, pOffF.z), half: SIMD3(0.14, 4.1, 0.14), yaw: yaw, col: pillarCol, mat: MatID.metal, metallic: 0.6, roughness: 0.45)
+                }
+                // Pitched overhanging roof + cream fascia trim
+                pb.box(center: base + SIMD3(0, 8.2, 0), half: SIMD3(13.2, 0.38, 5.4), yaw: yaw, col: roof, mat: MatID.building, roughness: 0.65)
+                pb.box(center: base + SIMD3(0, 7.82, 0), half: SIMD3(13.25, 0.22, 5.45), yaw: yaw, col: trim, mat: MatID.bale, roughness: 0.60)
             }
-            // Grounded steel support pillars so the roof never floats!
-            let pillarCol = SIMD4<Float>(0.24, 0.26, 0.28, 1)
-            for px in [Float(-11.8), Float(-4.0), Float(4.0), Float(11.8)] {
-                let pOff = M4.rotYaw(yaw) * SIMD4(px, 0, -4.4, 0)
-                let pOffF = M4.rotYaw(yaw) * SIMD4(px, 0, 4.4, 0)
-                pb.box(center: base + SIMD3(pOff.x, 4.1, pOff.z), half: SIMD3(0.18, 4.1, 0.18), yaw: yaw, col: pillarCol, mat: MatID.metal, metallic: 0.6, roughness: 0.45)
-                pb.box(center: base + SIMD3(pOffF.x, 4.1, pOffF.z), half: SIMD3(0.14, 4.1, 0.14), yaw: yaw, col: pillarCol, mat: MatID.metal, metallic: 0.6, roughness: 0.45)
-            }
-            // Pitched overhanging roof + cream fascia trim
-            pb.box(center: base + SIMD3(0, 8.2, 0), half: SIMD3(13.2, 0.38, 5.4), yaw: yaw, col: roof, mat: MatID.building, roughness: 0.65)
-            pb.box(center: base + SIMD3(0, 7.82, 0), half: SIMD3(13.25, 0.22, 5.45), yaw: yaw, col: trim, mat: MatID.bale, roughness: 0.60)
         }
 
         // Start/finish 5-lamp gantry
