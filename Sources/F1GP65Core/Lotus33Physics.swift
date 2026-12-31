@@ -164,13 +164,13 @@ public enum Lotus33Physics {
         return 0.0
     }
 
-    /// Smooth, linear-base controller steering curve (PS5 DualSense / Xbox).
-    /// Tiny 2% deadzone, immediate gentle response off-centre, zero cliff/pendulum effect.
+    /// Smooth controller steering curve (PS5 DualSense / Xbox).
+    /// Tiny 2% deadzone, gentle progressive off-centre response for calm straights + full cornering bite.
     public static func shapeSteer(_ raw: Double) -> Double {
         let mag = abs(raw)
         if mag <= 0.02 { return 0.0 }
         let u = min(1.0, (mag - 0.02) / 0.98)
-        let curved = 0.55 * u + 0.45 * pow(u, 2.2)
+        let curved = 0.42 * u + 0.58 * pow(u, 2.0)
         return raw < 0 ? -curved : curved
     }
 
@@ -294,11 +294,12 @@ public enum Lotus33Physics {
             s.steerInputSmoothed += (shaped - s.steerInputSmoothed) * min(1.0, dt * 16.0)
         }
 
-        // Map smoothed input (-1..+1) to speed-sensitive front wheel lock so straights never feel twitchy or pendulous
+        // Map smoothed input (-1..+1) to front wheel lock giving full access to peak tyre grip at cornering speeds
+        // (includes slip-angle headroom so 65 mph full lock hits peak ~1.35g instead of saturating at 3 deg!)
         let shapedForLock = input.digitalSteer ? (s.steerInputSmoothed * (0.45 + 0.55 * abs(s.steerInputSmoothed))) : s.steerInputSmoothed
         let vSteer = max(7.0, abs(s.vz))
-        let maxLatTarget = 1.55 * gravity
-        let speedLock = min(maxSteerAngle, atan(wheelbase * maxLatTarget / (vSteer * vSteer)) + 0.012)
+        let maxLatTarget = 1.70 * gravity
+        let speedLock = min(maxSteerAngle, atan(wheelbase * maxLatTarget / (vSteer * vSteer)) + 0.042)
         let revSteerScale = s.gear == 0 ? 0.58 : 1.0 // Calmer steering in Reverse
         let targetWheel = shapedForLock * speedLock * revSteerScale
         s.steerWheelAngle += (targetWheel - s.steerWheelAngle) * min(1.0, dt * 18.0)
@@ -349,10 +350,10 @@ public enum Lotus33Physics {
         let fzRear = max(mass * gravity * 0.14, totalWeight * (frontCG / wheelbase) + loadTransfer)
 
         // Anti-Roll Balance slider (1 = loose/sharp turn-in, 20 = neutral, 40 = stable/understeer)
-        // Plus authentic staggered 1965 Dunlop R6 tyre widths: 5.00-15 front vs wider 6.50-15 rear!
+        // Subtle authentic stagger for 1965 Dunlop R6 5.00-15 front vs 6.50-15 rear — agile turn-in, calm rear!
         let arb = setup.antiRollBias
-        let muFrontLat = muBase * 0.90 * (1.0 - arb)
-        let muRearLat = muBase * 1.18 * (1.0 + arb)
+        let muFrontLat = muBase * 0.95 * (1.0 - arb)
+        let muRearLat = muBase * 1.11 * (1.0 + arb)
 
         // Powertrain: RPM <-> wheel speed coupling
         let ratio = gearRatios[s.gear]
@@ -428,13 +429,13 @@ public enum Lotus33Physics {
         // Floor remaining lateral grip smoothly so hard straight-line braking stays composed & controllable
         let fzFrontAct = max(-maxFrontLong, min(maxFrontLong, fzReqFront))
         let frontRemain = sqrt(max(0.0, 1.0 - pow(fzFrontAct / max(maxFrontLong, 1.0), 2)))
-        var fxFront = -biasPlyLateral(alphaFront, stiffness: 7.8) * maxFrontLat * max(0.50, frontRemain) * lateralSpeedScale
+        var fxFront = -biasPlyLateral(alphaFront, stiffness: 8.8) * maxFrontLat * max(0.50, frontRemain) * lateralSpeedScale
 
         let fzRearAct = max(-maxRearLong, min(maxRearLong, fzReqRear))
         let rearRemain = sqrt(max(0.0, 1.0 - pow(fzRearAct / max(maxRearLong, 1.0), 2)))
         // Power-oversteer: heavy throttle near rear grip limit gently unloads lateral grip (never during braking!)
         let powerOversteer = (s.throttleApplied > 0.72 && fzReqRear > maxRearLong * 0.78) ? 0.85 : 1.0
-        var fxRear = -biasPlyLateral(alphaRear, stiffness: 10.6) * maxRearLat * max(0.58, rearRemain) * powerOversteer * lateralSpeedScale
+        var fxRear = -biasPlyLateral(alphaRear, stiffness: 11.2) * maxRearLat * max(0.58, rearRemain) * powerOversteer * lateralSpeedScale
 
         // Solid standstill / stalled-car hold: zero creep and zero pivot-on-the-spot steering
         if (!s.engineRunning && groundSpeed < 0.85) || (groundSpeed < 0.35 && abs(fzReqRear) < 120.0 && s.throttleApplied < 0.05) {
@@ -447,10 +448,11 @@ public enum Lotus33Physics {
             fxFront = 0; fxRear = 0
         }
 
-        // Natural yaw stability damping (keeps straight-line braking & high-speed DualSense tracking calm)
+        // Light yaw damping (never fights cornering turn-in; steadies straight-line heavy braking)
         var extraYawDamp = 0.0
         if groundSpeed > 3.0 {
-            let dampCoeff = input.casEnabled ? 720.0 : (s.brakeApplied > 0.25 ? 820.0 : 480.0)
+            let straightBrake = s.brakeApplied > 0.25 && abs(s.steerInputSmoothed) < 0.25
+            let dampCoeff = input.casEnabled ? 520.0 : (straightBrake ? 1050.0 : 210.0)
             extraYawDamp = -s.yawRate * dampCoeff
         }
 

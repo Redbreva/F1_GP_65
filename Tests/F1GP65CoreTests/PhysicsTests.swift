@@ -283,4 +283,32 @@ final class PhysicsTests: XCTestCase {
         XCTAssertLessThan(s50, 0.45)
         XCTAssertLessThan(s100 - s80, 0.36, "No violent cliff in top 20% of stick travel")
     }
+
+    func testClubCornerAt65MPHAndHairpinAt45MPH() {
+        let track = TrackData.load(.silverstone)
+        func steadyTurn(mph: Double) -> (latG: Double, radius: Double) {
+            var s = CarPhysicsState()
+            Lotus33Physics.place(&s, on: track, index: 0)
+            s.engineRunning = true; s.gear = 4; s.vz = mph / 2.23693629; s.rpm = 7000
+            var inp = DriverInput(); inp.digitalSteer = false; inp.casEnabled = false
+            inp.steer = 1.0; inp.throttle = 0.35
+            var rng: UInt32 = 17
+            var peakLatG = 0.0
+            for _ in 0..<(120 * 2) {
+                Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+                s.vz = mph / 2.23693629 // maintain constant test speed
+                s.onGrassLeft = false; s.onGrassRight = false; s.trackSlope = 0; s.fenceCrashTimer = 0
+                peakLatG = max(peakLatG, abs(s.latG))
+            }
+            let r = (s.vz * s.vz) / max(0.5, peakLatG * Lotus33Physics.gravity)
+            return (peakLatG, r)
+        }
+        let club = steadyTurn(mph: 65.0)
+        let pin = steadyTurn(mph: 45.0)
+        print(String(format: "Club 65 mph full lock: peakLatG=%.2fg, radius=%.1fm (Club R=77m, Maggotts R=57m)", club.latG, club.radius))
+        print(String(format: "Hairpin 45 mph full lock: peakLatG=%.2fg, radius=%.1fm (Woodcote R=41m)", pin.latG, pin.radius))
+        XCTAssertGreaterThan(club.latG, 1.20, "Must pull >= 1.20g at 65 mph to hold Club comfortably")
+        XCTAssertLessThan(club.radius, 72.0, "65 mph turning radius must comfortably clear Club (R=77m)")
+        XCTAssertLessThan(pin.radius, 35.0, "45 mph turning radius must comfortably clear Woodcote (R=41m)")
+    }
 }
