@@ -574,6 +574,43 @@ final class MetalRenderer {
         let uRPM = CGFloat(max(0, min(1, p.rpm / 10600.0)))
         ctx.setFillColor(p.rpm >= 10100 ? CGColor(red: 1.0, green: 0.20, blue: 0.14, alpha: 1) : (p.rpm >= 9200 ? CGColor(red: 0.98, green: 0.78, blue: 0.18, alpha: 1) : CGColor(red: 0.28, green: 0.80, blue: 0.44, alpha: 1)))
         ctx.fill(CGRect(x: barX, y: barY, width: barW * uRPM, height: barH))
+
+        // Practice-only G-load / mechanical grip limit warning lamp (strictly OFF in Qualifying & Race)
+        if sim.phase == .practice {
+            let gUse = p.speedMPH > 12.0 ? max(hypot(p.latG, p.longG * 0.65) / 1.25, max(p.frontSlip, p.rearSlip)) : 0.0
+            let gw: CGFloat = 78 * scale, gh: CGFloat = 20 * scale
+            let gx = cx - gw * 0.5
+            let gyLamp = dashY - gh - 6 * scale
+            let isRed = gUse >= 0.90
+            let isAmber = !isRed && gUse >= 0.72
+
+            if isRed || isAmber {
+                let haloCol = isRed
+                    ? CGColor(red: 1.0, green: 0.18, blue: 0.12, alpha: 0.34)
+                    : CGColor(red: 0.98, green: 0.74, blue: 0.14, alpha: 0.28)
+                let halo = CGPath(roundedRect: CGRect(x: gx - 5 * scale, y: gyLamp - 4 * scale, width: gw + 10 * scale, height: gh + 8 * scale), cornerWidth: 10 * scale, cornerHeight: 10 * scale, transform: nil)
+                ctx.setFillColor(haloCol); ctx.addPath(halo); ctx.fillPath()
+            }
+
+            let housing = CGPath(roundedRect: CGRect(x: gx, y: gyLamp, width: gw, height: gh), cornerWidth: 7 * scale, cornerHeight: 7 * scale, transform: nil)
+            let fillCol: CGColor
+            let textCol: NSColor
+            if isRed {
+                fillCol = CGColor(red: 0.92, green: 0.16, blue: 0.12, alpha: 0.96)
+                textCol = NSColor.white
+            } else if isAmber {
+                fillCol = CGColor(red: 0.94, green: 0.68, blue: 0.12, alpha: 0.95)
+                textCol = NSColor(white: 0.08, alpha: 1.0)
+            } else {
+                fillCol = CGColor(red: 0.08, green: 0.11, blue: 0.09, alpha: 0.78)
+                textCol = NSColor(red: 0.48, green: 0.56, blue: 0.48, alpha: 0.75)
+            }
+            ctx.setFillColor(fillCol); ctx.addPath(housing); ctx.fillPath()
+            ctx.setStrokeColor(CGColor(red: 0.72, green: 0.74, blue: 0.72, alpha: 0.65))
+            ctx.setLineWidth(1.3 * scale)
+            ctx.addPath(housing); ctx.strokePath()
+            drawString(ctx, isRed ? "GRIP !" : "GRIP", x: cx - (isRed ? 19.0 : 14.0) * scale, y: gyLamp + 3.2 * scale, size: 11.5 * scale, bold: true, color: textCol)
+        }
     }
 
     private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String) {

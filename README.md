@@ -10,6 +10,7 @@ It uses [BBC_Revs](https://github.com/Redbreva/BBC_Revs) as its structural start
 - **Four period-accurate 1962–1965 British circuits** — stored as self-contained real-metric JSON (`Silverstone`, `Brands Hatch`, `Oulton Park`, `Snetterton`). Zero Acornsoft files or first-run downloads required.
 - **20-car fictional 1965 grid** across six period team liveries.
 - **Real-time Apple Metal 3D PBR renderer** (`MTKView`): Cook-Torrance microfacet lighting with clearcoat lacquer, 2048×2048 PCF soft directional shadows, Rayleigh/Mie golden-hour sky dome with layered clouds, procedural asphalt aggregate and rubber racing grooves, aerial perspective haze, ACES tone mapping, live rotating/steering 3D front wheels & walnut wheel, multi-cluster 3D British trees, grandstands, hay bales, period hoardings, starting gantry, and live 3D showroom menus.
+- **Centred Lotus 33 dashboard binnacle:** Smiths speedometer, tachometer, large ivory gear badge, RPM shift bar, shift-light jewel, engine/brake lamps, plus a **Practice-only `GRIP` warning light** (amber approaching the limit of mechanical grip, red at/over the limit; hidden in Qualifying and Race).
 - **Toggleable camera (`V`):** Switch live between low reclined **Cockpit View** and elevated **3D Chase Cam**.
 
 ---
