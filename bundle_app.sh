@@ -43,7 +43,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.racing-games</string>
+    <key>GameMenuGenres</key>
+    <array>
+        <string>Simulation</string>
+    </array>
+    <key>NSHumanReadableCopyright</key><string>Drive the 1965 Lotus 33 across four period British circuits in a standalone Metal 3D historic Formula 1 simulator.</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>GCSupportedGameControllers</key>
+    <array>
+        <dict>
+            <key>ProfileName</key>
+            <string>ExtendedGamepad</string>
+        </dict>
+    </array>
+    <key>GCSupportsControllerUserInteraction</key><true/>
 </dict>
 </plist>
 PLIST
