@@ -164,21 +164,21 @@ public enum Lotus33Physics {
         return 0.0
     }
 
-    /// Refined continuous steering curve carried over from Revs v3.8.
-    /// Maps raw stick/keyboard [-1..+1] smoothly to [-1..+1] with 5% deadzone.
+    /// Smooth, linear-base controller steering curve (PS5 DualSense / Xbox).
+    /// Tiny 2% deadzone, immediate gentle response off-centre, zero cliff/pendulum effect.
     public static func shapeSteer(_ raw: Double) -> Double {
         let mag = abs(raw)
-        if mag <= 0.05 { return 0.0 }
-        let u = min(1.0, (mag - 0.05) / 0.95)
-        let curved = (2.60 * pow(u, 2.2) + 13.15 * pow(u, 4.2)) / 15.75
+        if mag <= 0.02 { return 0.0 }
+        let u = min(1.0, (mag - 0.02) / 0.98)
+        let curved = 0.55 * u + 0.45 * pow(u, 2.2)
         return raw < 0 ? -curved : curved
     }
 
     /// Simplified progressive Dunlop R6 bias-ply slip-angle function (returns normalized lateral grip -1..+1).
     /// Peaks near ~11 deg (0.19 rad), then trails off gently so slides are long and catchable.
+    /// Rear (6.50-15) has higher cornering stiffness than narrower front (5.00-15).
     @inline(__always)
-    private static func biasPlyLateral(_ alpha: Double) -> Double {
-        let B = 8.4   // stiffness (gentler than modern slicks!)
+    private static func biasPlyLateral(_ alpha: Double, stiffness B: Double) -> Double {
         let C = 1.48  // shape factor -> peak ~1.0 with soft tail above ~11 deg
         let D = 1.0
         let E = -0.35 // smooth progressive curvature
@@ -241,7 +241,8 @@ public enum Lotus33Physics {
             return
         }
 
-        // Gear shifts
+        // Gear shifts (smooth clutch-grace on R <-> N <-> 1st so reversing never stalls the engine!)
+        let prevGear = s.gear
         if s.shiftTimer > 0 {
             s.shiftTimer = max(0, s.shiftTimer - dt)
             s.clutch = 0.0
@@ -257,6 +258,10 @@ public enum Lotus33Physics {
             s.gear -= 1
             s.shiftTimer = 0.14
             s.clutch = 0.0
+        }
+        // Shifting between Reverse, Neutral, and 1st gives gentle clutch slip instead of stalling
+        if s.gear != prevGear && (s.gear <= 2 && prevGear <= 2) && s.engineRunning {
+            s.rpm = max(s.rpm, idleRPM + 400)
         }
 
         // Throttle & brake smoothing
@@ -274,8 +279,8 @@ public enum Lotus33Physics {
                 s.steerInputSmoothed *= exp(-recenterRate * dt)
                 if abs(s.steerInputSmoothed) < 0.005 { s.steerInputSmoothed = 0 }
             } else {
-                // Gentle ramp on tap (0.1s tap -> ~0.24 steer -> crisp tiny line trim), faster with Space
-                let rampRate = input.fastSteer ? 4.2 : 2.3
+                // Gentle ramp on tap (0.12s tap -> crisp line trim), faster with Space
+                let rampRate = input.fastSteer ? 5.2 : 3.2
                 let step = rawSteer > s.steerInputSmoothed ? rampRate * dt : -rampRate * dt
                 let next = s.steerInputSmoothed + step
                 if (rawSteer > s.steerInputSmoothed && next >= rawSteer) || (rawSteer < s.steerInputSmoothed && next <= rawSteer) {
@@ -286,16 +291,17 @@ public enum Lotus33Physics {
             }
         } else {
             let shaped = shapeSteer(rawSteer)
-            s.steerInputSmoothed += (shaped - s.steerInputSmoothed) * min(1.0, dt * 11.0)
+            s.steerInputSmoothed += (shaped - s.steerInputSmoothed) * min(1.0, dt * 16.0)
         }
 
-        // Map smoothed input (-1..+1) to speed-sensitive front wheel lock so a key touch at 120 mph stays on the tarmac
+        // Map smoothed input (-1..+1) to speed-sensitive front wheel lock so straights never feel twitchy or pendulous
         let shapedForLock = input.digitalSteer ? (s.steerInputSmoothed * (0.45 + 0.55 * abs(s.steerInputSmoothed))) : s.steerInputSmoothed
         let vSteer = max(7.0, abs(s.vz))
-        let maxLatTarget = 1.65 * gravity
-        let speedLock = min(maxSteerAngle, atan(wheelbase * maxLatTarget / (vSteer * vSteer)) + 0.020)
-        let targetWheel = shapedForLock * speedLock
-        s.steerWheelAngle += (targetWheel - s.steerWheelAngle) * min(1.0, dt * 16.0)
+        let maxLatTarget = 1.55 * gravity
+        let speedLock = min(maxSteerAngle, atan(wheelbase * maxLatTarget / (vSteer * vSteer)) + 0.012)
+        let revSteerScale = s.gear == 0 ? 0.58 : 1.0 // Calmer steering in Reverse
+        let targetWheel = shapedForLock * speedLock * revSteerScale
+        s.steerWheelAngle += (targetWheel - s.steerWheelAngle) * min(1.0, dt * 18.0)
         s.visualSteerRatio = s.steerInputSmoothed
 
         // Starter motor & engine start
@@ -343,10 +349,10 @@ public enum Lotus33Physics {
         let fzRear = max(mass * gravity * 0.14, totalWeight * (frontCG / wheelbase) + loadTransfer)
 
         // Anti-Roll Balance slider (1 = loose/sharp turn-in, 20 = neutral, 40 = stable/understeer)
-        // Shifts relative lateral peak grip front <-> rear to mirror roll stiffness distribution.
+        // Plus authentic staggered 1965 Dunlop R6 tyre widths: 5.00-15 front vs wider 6.50-15 rear!
         let arb = setup.antiRollBias
-        let muFrontLat = muBase * (1.0 - arb)
-        let muRearLat = muBase * (1.0 + arb)
+        let muFrontLat = muBase * 0.90 * (1.0 - arb)
+        let muRearLat = muBase * 1.18 * (1.0 + arb)
 
         // Powertrain: RPM <-> wheel speed coupling
         let ratio = gearRatios[s.gear]
@@ -366,22 +372,27 @@ public enum Lotus33Physics {
             } else {
                 let wheelOmega = s.vz / wheelRadius
                 let wheelRPM = abs(wheelOmega * totalRatio) * 60.0 / (2.0 * .pi)
-                // Gentle clutch slip at low road speeds (launch off the line!)
-                let launchSlip = s.throttleApplied > 0.1 && wheelRPM < 4200.0 && abs(s.vz) < 16.0
+                let isLowGearManeuver = (s.gear == 0 || s.gear == 2) // Reverse or 1st gear
+                // Smooth clutch slip in Reverse / 1st so manoeuvring off the grass never stalls the car!
+                let launchSlip = (s.throttleApplied > 0.1 && wheelRPM < 4200.0 && abs(s.vz) < 16.0)
+                    || (isLowGearManeuver && abs(s.vz) < 11.0 && wheelRPM < idleRPM * 1.15)
                 if launchSlip {
-                    let targetLaunchRPM = max(wheelRPM, 2600.0 + 3600.0 * s.throttleApplied)
+                    let targetLaunchRPM = max(wheelRPM, idleRPM + 2400.0 * s.throttleApplied)
                     s.rpm += (targetLaunchRPM - s.rpm) * min(1.0, dt * 8.0)
                 } else {
                     s.rpm = max(idleRPM * 0.65, min(revCutRPM + 150, wheelRPM))
                 }
-                // Stall if speed drops way too low in gear with no throttle (keep current gear!)
-                if abs(s.vz) < 0.8 && s.throttleApplied < 0.05 && s.rpm < idleRPM * 0.72 {
+                // Stall ONLY in higher gears (2nd-5th) when lugged to a stop without throttle
+                if !isLowGearManeuver && abs(s.vz) < 0.8 && s.throttleApplied < 0.05 && s.rpm < idleRPM * 0.72 {
                     s.engineRunning = false
                     s.rpm = 0
                 } else if s.rpm < revCutRPM {
-                    let engTorque = engineTorqueNm(at: s.rpm) * s.throttleApplied
+                    let isReverse = (s.gear == 0)
+                    // Gentle, controllable reverse throttle & speed limit (~23 mph)
+                    let effThrottle = isReverse ? (abs(s.vz) > 10.5 ? 0.0 : s.throttleApplied * 0.65) : s.throttleApplied
+                    let engTorque = engineTorqueNm(at: s.rpm) * effThrottle
                     // Realistic 1.5L V8 engine braking (~22-28 Nm at high revs — NEVER 400+ Nm lockup!)
-                    let engBrake = (1.0 - s.throttleApplied) * (0.0026 * s.rpm)
+                    let engBrake = (1.0 - effThrottle) * (0.0026 * s.rpm)
                     let netTorque = engTorque - engBrake
                     driveForceRear = (netTorque * totalRatio * drivetrainEfficiency / wheelRadius) * s.clutch
                 }
@@ -417,13 +428,13 @@ public enum Lotus33Physics {
         // Floor remaining lateral grip smoothly so hard straight-line braking stays composed & controllable
         let fzFrontAct = max(-maxFrontLong, min(maxFrontLong, fzReqFront))
         let frontRemain = sqrt(max(0.0, 1.0 - pow(fzFrontAct / max(maxFrontLong, 1.0), 2)))
-        var fxFront = -biasPlyLateral(alphaFront) * maxFrontLat * max(0.50, frontRemain) * lateralSpeedScale
+        var fxFront = -biasPlyLateral(alphaFront, stiffness: 7.8) * maxFrontLat * max(0.50, frontRemain) * lateralSpeedScale
 
         let fzRearAct = max(-maxRearLong, min(maxRearLong, fzReqRear))
         let rearRemain = sqrt(max(0.0, 1.0 - pow(fzRearAct / max(maxRearLong, 1.0), 2)))
         // Power-oversteer: heavy throttle near rear grip limit gently unloads lateral grip (never during braking!)
         let powerOversteer = (s.throttleApplied > 0.72 && fzReqRear > maxRearLong * 0.78) ? 0.85 : 1.0
-        var fxRear = -biasPlyLateral(alphaRear) * maxRearLat * max(0.55, rearRemain) * powerOversteer * lateralSpeedScale
+        var fxRear = -biasPlyLateral(alphaRear, stiffness: 10.6) * maxRearLat * max(0.58, rearRemain) * powerOversteer * lateralSpeedScale
 
         // Solid standstill / stalled-car hold: zero creep and zero pivot-on-the-spot steering
         if (!s.engineRunning && groundSpeed < 0.85) || (groundSpeed < 0.35 && abs(fzReqRear) < 120.0 && s.throttleApplied < 0.05) {
@@ -436,10 +447,10 @@ public enum Lotus33Physics {
             fxFront = 0; fxRear = 0
         }
 
-        // CAS gentle yaw stability assist (helps digital keyboard keep clean drift lines without snap-spins)
+        // Natural yaw stability damping (keeps straight-line braking & high-speed DualSense tracking calm)
         var extraYawDamp = 0.0
         if groundSpeed > 3.0 {
-            let dampCoeff = input.casEnabled ? 1150.0 : 320.0
+            let dampCoeff = input.casEnabled ? 720.0 : (s.brakeApplied > 0.25 ? 820.0 : 480.0)
             extraYawDamp = -s.yawRate * dampCoeff
         }
 
@@ -501,7 +512,8 @@ public enum Lotus33Physics {
         s.longitudinalAccel += (trueLongA - s.longitudinalAccel) * min(1.0, dt * 10.0)
         s.longG = trueLongA / gravity
         s.latG = trueLatA / gravity
-        let targetPitch = -s.longG * 0.028 + atan(s.trackSlope) * 0.92
+        // Positive pitch lifts nose (+Z toward +Y). Braking (longG < 0) DIVES the front suspension (pitch < 0)!
+        let targetPitch = s.longG * 0.032 + atan(s.trackSlope) * 0.92
         let targetRoll = s.latG * 0.032
         s.pitch += (targetPitch - s.pitch) * min(1.0, dt * 10.0)
         s.roll += (targetRoll - s.roll) * min(1.0, dt * 10.0)

@@ -210,4 +210,77 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(s.fenceCrashTimer, 0.0)
         XCTAssertEqual(s.gear, 1, "Recovering from a crash must reset gear to Neutral")
     }
+
+    func testBrakingDivesNoseAndAccelLiftsNose() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = true; s.gear = 5; s.vz = 54.0; s.rpm = 8800; s.trackSlope = 0
+        var inp = DriverInput(); inp.brake = 1.0
+        var rng: UInt32 = 11
+        for _ in 0..<60 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+            s.trackSlope = 0; s.onGrassLeft = false; s.onGrassRight = false
+        }
+        print(String(format: "Hard brake pitch = %.4f rad (%.2f deg, expect negative/dive)", s.pitch, s.pitch * 180 / .pi))
+        XCTAssertLessThan(s.pitch, -0.015, "Hard braking must dive the nose (negative pitch)")
+
+        s.vz = 18.0; s.gear = 3; s.rpm = 6500; s.longitudinalAccel = 0; s.pitch = 0
+        inp.brake = 0.0; inp.throttle = 1.0
+        for _ in 0..<60 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+            s.trackSlope = 0; s.onGrassLeft = false; s.onGrassRight = false
+        }
+        print(String(format: "Hard accel pitch = %.4f rad (%.2f deg, expect positive/lift)", s.pitch, s.pitch * 180 / .pi))
+        XCTAssertGreaterThan(s.pitch, 0.005, "Hard acceleration must lift the nose (positive pitch)")
+    }
+
+    func testReverseAndFirstDoNotStall() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = true; s.gear = 1; s.rpm = 1800
+        var rng: UInt32 = 13
+        // Shift to Reverse with zero throttle
+        var inp = DriverInput(); inp.shiftDown = true
+        Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        inp.shiftDown = false
+        for _ in 0..<60 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        XCTAssertEqual(s.gear, 0)
+        XCTAssertTrue(s.engineRunning, "Shifting into Reverse must not stall")
+        // Reverse gently
+        inp.throttle = 0.5
+        for _ in 0..<120 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        XCTAssertLessThan(s.vz, -2.0)
+        XCTAssertGreaterThan(s.vz, -11.5, "Reverse speed should stay calm and capped")
+        // Shift R -> N -> 1st with zero throttle
+        inp.throttle = 0.0; inp.shiftUp = true
+        Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        inp.shiftUp = false
+        for _ in 0..<24 { Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng) }
+        inp.shiftUp = true
+        Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        inp.shiftUp = false
+        for _ in 0..<60 { Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng) }
+        XCTAssertEqual(s.gear, 2)
+        XCTAssertTrue(s.engineRunning, "Shifting from Reverse back to 1st must not stall")
+    }
+
+    func testSmoothDualSenseSteeringCurve() {
+        XCTAssertEqual(Lotus33Physics.shapeSteer(0.01), 0.0)
+        let s15 = Lotus33Physics.shapeSteer(0.15)
+        let s30 = Lotus33Physics.shapeSteer(0.30)
+        let s50 = Lotus33Physics.shapeSteer(0.50)
+        let s80 = Lotus33Physics.shapeSteer(0.80)
+        let s100 = Lotus33Physics.shapeSteer(1.00)
+        print(String(format: "DualSense steer curve: 15%%=%.3f 30%%=%.3f 50%%=%.3f 80%%=%.3f 100%%=%.3f", s15, s30, s50, s80, s100))
+        XCTAssertGreaterThan(s15, 0.06, "No huge null zone off-centre")
+        XCTAssertGreaterThan(s30, s15)
+        XCTAssertLessThan(s50, 0.45)
+        XCTAssertLessThan(s100 - s80, 0.36, "No violent cliff in top 20% of stick travel")
+    }
 }

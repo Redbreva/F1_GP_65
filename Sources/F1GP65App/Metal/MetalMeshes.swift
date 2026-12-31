@@ -377,10 +377,19 @@ struct Track3DMeshes {
                             col: cc, mat: MatID.bale, roughness: 0.65)
                 }
             } else {
-                rb.quad(c0 - r0 * hw, c1 - r1 * hw, c1 + r1 * hw, c0 + r0 * hw,
+                // Subdivide road across width (6 strips) so curved corners never shear UVs diagonally!
+                let strips = 6
+                for k in 0..<strips {
+                    let u0 = -1.0 + 2.0 * Float(k) / Float(strips)
+                    let u1 = -1.0 + 2.0 * Float(k + 1) / Float(strips)
+                    rb.quad(
+                        c0 + r0 * (hw * u0), c1 + r1 * (hw * u0),
+                        c1 + r1 * (hw * u1), c0 + r0 * (hw * u1),
                         col: roadCol, mat: MatID.tarmac,
-                        uva: SIMD2(-1, s0), uvb: SIMD2(-1, s1), uvc: SIMD2(1, s1), uvd: SIMD2(1, s0),
-                        roughness: 0.72)
+                        uva: SIMD2(u0, s0), uvb: SIMD2(u0, s1), uvc: SIMD2(u1, s1), uvd: SIMD2(u1, s0),
+                        roughness: 0.72
+                    )
+                }
             }
 
             // Kerbs (red/cream alternating strips raised slightly, +Y normal)

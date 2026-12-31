@@ -656,9 +656,11 @@ final class MetalRenderer {
             drawString(ctx, sim.playerName + "_", x: w * 0.5 - 180, y: 279, size: 28, bold: true, color: cream)
 
         case .pits:
-            // Keep center band semi-transparent so the LIVE 3D Lotus 33 shines behind the 3 sliders!
-            drawString(ctx, "THE PITS — \(sim.track.name.uppercased())", x: 48, y: 34, size: 34, bold: true, color: gold)
-            drawString(ctx, "LOTUS 33 SETUP (NO WINGS · SAVED PER TRACK · R/Y RECOMMENDED)", x: 48, y: 78, size: 13.5, bold: true, color: cream)
+            // Cap slider panel width to match the Lotus 33's length cleanly on ultrawide / Full Screen monitors!
+            let panelW = min(740.0, w - 96.0)
+            let panelX = (w - panelW) * 0.5
+            drawString(ctx, "THE PITS — \(sim.track.name.uppercased())", x: panelX, y: 34, size: 34, bold: true, color: gold)
+            drawString(ctx, "LOTUS 33 SETUP (NO WINGS · SAVED PER TRACK · R/Y RECOMMENDED)", x: panelX, y: 78, size: 13.5, bold: true, color: cream)
             let s = sim.setup
             let rows: [(String, Int, String, String)] = [
                 ("FINAL DRIVE", s.finalDrive, "\(s.finalDriveLabel) · ~\(s.estimatedTopSpeedMPH) MPH", "LEFT: quicker out of bends   |   RIGHT: higher top speed"),
@@ -666,16 +668,16 @@ final class MetalRenderer {
                 ("ANTI-ROLL BALANCE", s.antiRoll, s.antiRollLabel, "LEFT: agile, looser drift    |   RIGHT: planted rear, mild understeer"),
             ]
             for (i, sl) in rows.enumerated() {
-                let y = h - 350 + CGFloat(i) * 96
+                let y = h - 344 + CGFloat(i) * 94
                 let sel = (i == sim.pitSliderIndex)
-                let rp = CGPath(roundedRect: CGRect(x: 48, y: y, width: w - 96, height: 82), cornerWidth: 10, cornerHeight: 10, transform: nil)
+                let rp = CGPath(roundedRect: CGRect(x: panelX, y: y, width: panelW, height: 82), cornerWidth: 10, cornerHeight: 10, transform: nil)
                 ctx.setFillColor(sel ? CGColor(red: 0.08, green: 0.24, blue: 0.14, alpha: 0.84) : CGColor(red: 0.04, green: 0.09, blue: 0.06, alpha: 0.72))
                 ctx.addPath(rp); ctx.fillPath()
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.45, green: 0.54, blue: 0.46, alpha: 0.5))
                 ctx.setLineWidth(sel ? 2.5 : 1); ctx.addPath(rp); ctx.strokePath()
-                drawString(ctx, "\(i + 1). \(sl.0)", x: 70, y: y + 10, size: 17, bold: true, color: sel ? gold : cream)
-                drawString(ctx, "\(sl.1)/40  (\(sl.2))", x: w - 330, y: y + 11, size: 14.5, bold: true, color: cream)
-                let bx: CGFloat = 70, by = y + 40, bw = w - 140
+                drawString(ctx, "\(i + 1). \(sl.0)", x: panelX + 22, y: y + 10, size: 17, bold: true, color: sel ? gold : cream)
+                drawString(ctx, "\(sl.1)/40  (\(sl.2))", x: panelX + panelW - 265, y: y + 11, size: 14.5, bold: true, color: cream)
+                let bx = panelX + 22, by = y + 40, bw = panelW - 44
                 ctx.setFillColor(CGColor(red: 0.12, green: 0.18, blue: 0.14, alpha: 0.9))
                 ctx.fill(CGRect(x: bx, y: by, width: bw, height: 14))
                 let fw = bw * CGFloat(sl.1 - 1) / 39.0
@@ -683,9 +685,9 @@ final class MetalRenderer {
                 ctx.fill(CGRect(x: bx, y: by, width: fw, height: 14))
                 ctx.setFillColor(CGColor(red: 0.98, green: 0.98, blue: 0.95, alpha: 1))
                 ctx.fill(CGRect(x: bx + fw - 4, y: by - 3, width: 8, height: 20))
-                drawString(ctx, sl.3, x: 70, y: y + 60, size: 11.5, bold: false, color: NSColor(white: 0.84, alpha: 1))
+                drawString(ctx, sl.3, x: panelX + 22, y: y + 60, size: 11.5, bold: false, color: NSColor(white: 0.84, alpha: 1))
             }
-            drawString(ctx, "↑/↓ SLIDER · ←/→ ADJUST · SPACE / CROSS TO TRACK", x: 48, y: h - 42, size: 14, bold: true, color: gold)
+            drawString(ctx, "↑/↓ SLIDER · ←/→ ADJUST · SPACE / CROSS TO TRACK", x: panelX, y: h - 42, size: 14, bold: true, color: gold)
 
         case .grid:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))

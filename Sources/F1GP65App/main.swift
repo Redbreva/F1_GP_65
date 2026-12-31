@@ -44,30 +44,21 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
     }
 
     sim.screen = .title; snap("01_title")
-    sim.screen = .pits; sim.pitSliderIndex = 0; snap("02_pits")
+    sim.screen = .pits; sim.pitSliderIndex = 0
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("02_pits_wide.png"))
+        print("Saved 02_pits_wide.png (1600x900)")
+    }
     sim.loadTrack(.silverstone)
     sim.startPractice(demo: true)
     for _ in 0..<260 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
     snap("03_silverstone_cockpit", .cockpit)
-    snap("04_silverstone_chase", .chase)
+    // Snap right at a tight Brands Hatch corner (Druids ~ idx 140) to inspect tarmac/rubber groove alignment
     sim.loadTrack(.brandsHatch)
-    sim.startPractice(demo: true)
-    for _ in 0..<300 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
-    snap("05_brands_hatch_cockpit", .cockpit)
-    sim.loadTrack(.silverstone)
-    sim.startQualifying()
-    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 34; sim.player.rpm = 7200
-    // Bring 3 rivals close ahead so we see the 3D pack!
-    for (k, _) in [(0, 1), (1, 2), (2, 3)] where k < sim.rivals.count {
-        let idx = sim.track.wrapIndex(sim.player.segmentIndex + 5 + k * 4)
-        let samp = sim.track.sample(index: idx, t: 0)
-        let lat = Double((k - 1) * 2)
-        sim.rivals[k].x = samp.x + samp.rx * lat
-        sim.rivals[k].y = samp.y
-        sim.rivals[k].z = samp.z + samp.rz * lat
-        sim.rivals[k].yaw = atan2(samp.tx, samp.tz)
-    }
-    snap("06_qualifying_pack", .cockpit)
+    sim.startPractice(demo: false)
+    Lotus33Physics.place(&sim.player, on: sim.track, index: 136, latOffset: 0.0)
+    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 26; sim.player.rpm = 6500
+    snap("05_brands_corner", .cockpit)
     exit(0)
 }
 

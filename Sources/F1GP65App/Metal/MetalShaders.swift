@@ -240,24 +240,25 @@ fragment float4 pbr_frag(
 
     // Procedural high-resolution surface detail per material ID
     if (mat == 1) {
-        // TARMAC: asphalt aggregate, rubber racing groove, subtle wear
-        float grain = noise2(in.worldPos.xz * 3.8) * 0.55 + noise2(in.worldPos.xz * 14.5) * 0.45;
-        float fine = noise2(in.worldPos.xz * 42.0);
+        // TARMAC: track-aligned isotropic asphalt aggregate & subtle natural rubber polish
+        float2 tuv = float2(in.uv.x * 6.5, in.uv.y);
+        float grain = noise2(tuv * 2.2) * 0.55 + noise2(tuv * 7.8) * 0.45;
+        float fine = noise2(tuv * 22.0);
         float u = in.uv.x; // -1 left edge ... +1 right edge
-        float groove = exp(-pow((abs(u) - 0.34) * 4.5, 2.0));
-        float centreOil = exp(-pow(u * 6.5, 2.0));
-        albedo *= (0.86 + 0.28 * grain) * (0.94 + 0.12 * fine);
-        albedo *= (1.0 - 0.22 * groove - 0.08 * centreOil);
-        rough = clamp(0.76 - 0.16 * groove + 0.12 * (grain - 0.5), 0.48, 0.92);
-        // Subtle dashed white centreline (on straightaway away from kerbs)
-        float dash = step(0.42, fract(in.uv.y * 0.065));
-        if (abs(u) < 0.022 && dash > 0.5 && in.uv.y > 12.0) {
-            albedo = mix(albedo, float3(0.86, 0.85, 0.78), 0.72);
-            rough = 0.65;
+        // Subtle twin wear tracks aligned seamlessly along subdivided track strips
+        float wear = exp(-pow((abs(u) - 0.36) * 3.2, 2.0));
+        albedo *= (0.90 + 0.20 * grain) * (0.96 + 0.08 * fine);
+        albedo *= (1.0 - 0.09 * wear);
+        rough = clamp(0.78 - 0.10 * wear + 0.10 * (grain - 0.5), 0.56, 0.94);
+        // Subtle dashed white centreline (on straightaway away from start line)
+        float dash = step(0.45, fract(in.uv.y * 0.065));
+        if (abs(u) < 0.020 && dash > 0.5 && in.uv.y > 14.0) {
+            albedo = mix(albedo, float3(0.84, 0.83, 0.76), 0.65);
+            rough = 0.68;
         }
-        // Subtle edge paint lines
-        if (abs(abs(u) - 0.94) < 0.025) {
-            albedo = mix(albedo, float3(0.88, 0.86, 0.78), 0.68);
+        // Crisp edge paint lines
+        if (abs(abs(u) - 0.94) < 0.022) {
+            albedo = mix(albedo, float3(0.86, 0.84, 0.76), 0.65);
         }
     } else if (mat == 2) {
         // GRASS & VERGE: lush British multi-octave turf + subtle mowing stripes
