@@ -327,4 +327,61 @@ final class PhysicsTests: XCTestCase {
         XCTAssertLessThan(club.radius, 72.0, "65 mph turning radius must comfortably clear Club (R=77m)")
         XCTAssertLessThan(pin.radius, 35.0, "45 mph turning radius must comfortably clear Woodcote (R=41m)")
     }
+
+    func testSolidFenceAndTreesBlockPassThrough() {
+        let track = TrackData.load(.silverstone65)
+        var s = CarPhysicsState()
+        let fenceLimit = track.halfWidth + TrackData.fenceRunOff - 0.85
+        Lotus33Physics.place(&s, on: track, index: 10, latOffset: fenceLimit - 0.5)
+        s.engineRunning = true; s.gear = 4; s.vx = 28.0; s.vz = 30.0
+        var rng: UInt32 = 99
+        var inp = DriverInput(); inp.throttle = 1.0
+        var peakImpact = 0.0
+        for _ in 0..<60 {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+            XCTAssertLessThanOrEqual(abs(s.latOffset), fenceLimit + 0.01, "Solid fence must never allow pass-through")
+            peakImpact = max(peakImpact, s.impactForce)
+        }
+        XCTAssertGreaterThan(peakImpact, 0.8, "High-speed hit into solid fence must register a strong impact")
+
+        // Direct collision against a solid tree trunk
+        guard let tree = track.trees.first else { return XCTFail("Expected trees on Silverstone 65") }
+        var ts = CarPhysicsState()
+        let proj = track.project(x: tree.x, z: tree.z, hintIndex: 0)
+        ts.x = tree.x; ts.z = tree.z; ts.y = tree.y
+        ts.segmentIndex = proj.index; ts.latOffset = proj.latOffset
+        ts.engineRunning = true; ts.gear = 3; ts.vz = 15.0
+        Lotus33Physics.step(&ts, input: DriverInput(), setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        let distAfter = hypot(ts.x - tree.x, ts.z - tree.z)
+        XCTAssertGreaterThanOrEqual(distAfter, 1.0 + tree.trunkRadius, "Car must be pushed outside solid tree trunk")
+        XCTAssertGreaterThan(ts.impactForce, 0.4, "Hitting a tree trunk must register a strong impact")
+    }
+
+    func testRumbleForGForceAndKerbs() {
+        var p = CarPhysicsState()
+        p.vz = 30.0 // ~67 mph
+        let calm = RoadFeel.compute(player: p)
+        XCTAssertEqual(calm.continuous, 0)
+        XCTAssertEqual(calm.knock, 0)
+
+        // Amber G-force warning zone (latG = 1.0 => gLoad = 0.80)
+        p.latG = 1.0
+        let amber = RoadFeel.compute(player: p)
+        XCTAssertGreaterThan(amber.continuous, 0.22)
+        XCTAssertGreaterThan(amber.sharp, 0.40)
+
+        // Red G-force limit (latG = 1.25 => gLoad = 1.00)
+        p.latG = 1.25
+        let red = RoadFeel.compute(player: p)
+        XCTAssertGreaterThan(red.continuous, 0.65)
+        XCTAssertGreaterThan(red.sharp, 0.70)
+
+        // Kerb rumble strip
+        p.latG = 0
+        p.onKerbLeft = true
+        p.trackS = 1.0
+        let kerb = RoadFeel.compute(player: p)
+        XCTAssertGreaterThan(kerb.continuous, 0.30)
+        XCTAssertEqual(kerb.sharp, 0.52, accuracy: 0.01)
+    }
 }

@@ -17,14 +17,55 @@ public struct RumbleOutput: Equatable, Sendable {
 
 public enum RoadFeel {
     public static func compute(player: CarPhysicsState) -> RumbleOutput {
-        let speedFrac = Float(min(1.0, abs(player.vz) / 50.0))
-        let grass: Float = (player.onGrassLeft || player.onGrassRight) ? Float(min(1.0, player.bumpIntensity * 0.75 + 0.15 * Double(speedFrac))) : 0
-        let kerb: Float = (player.onKerbLeft || player.onKerbRight) ? Float(min(0.65, player.bumpIntensity * 0.9)) : 0
-        let slip: Float = Float(max(0.0, min(1.0, max(player.frontSlip, player.rearSlip) - 0.55) * 1.4)) * speedFrac
-        let knock: Float = Float(min(1.0, player.impactForce))
+        let speedAbs = abs(player.vz)
+        let speedFrac = Float(min(1.0, speedAbs / 50.0))
+        let speedMPH = speedAbs * 2.23693629
+
+        // (a) G-force / grip limit warning rumble — synced with the dashboard GRIP skid bulb!
+        let gLoad = speedMPH > 12.0 ? max(hypot(player.latG, player.longG * 0.65) / 1.25, max(player.frontSlip, player.rearSlip)) : 0.0
+        var gHum: Float = 0
+        var gSharp: Float = 0
+        if gLoad >= 0.90 {
+            let u = Float(min(1.0, (gLoad - 0.90) / 0.25))
+            gHum = 0.62 + 0.32 * u
+            gSharp = 0.72 + 0.18 * u
+        } else if gLoad >= 0.72 {
+            let u = Float((gLoad - 0.72) / 0.18)
+            gHum = 0.24 + 0.28 * u
+            gSharp = 0.42 + 0.22 * u
+        }
+
+        // (b) Kerb rumble strips — rhythmic tyre chatter synced with distance along track
+        var kerbHum: Float = 0
+        var kerbKnock: Float = 0
+        if (player.onKerbLeft || player.onKerbRight) && speedMPH > 6.0 {
+            let wave = sin(player.trackS * 7.2)
+            let pulse = Float(0.5 + 0.5 * wave)
+            kerbHum = (0.36 + 0.42 * pulse) * max(0.35, speedFrac)
+            if wave > 0.78 {
+                kerbKnock = min(0.58, 0.24 + 0.34 * speedFrac)
+            }
+        }
+
+        // (c) Grass / off-track bumps (deeper, low-frequency rumble)
+        let grass: Float = (player.onGrassLeft || player.onGrassRight) && speedMPH > 4.0
+            ? Float(min(0.88, 0.28 + player.bumpIntensity * 0.60 + 0.18 * Double(speedFrac)))
+            : 0
+
+        let knock: Float = max(Float(min(1.0, player.impactForce)), kerbKnock)
+        let continuous = min(1.0, max(gHum, max(grass, kerbHum)))
+        let sharp: Float
+        if gHum >= grass && gHum >= kerbHum {
+            sharp = gSharp
+        } else if kerbHum >= grass {
+            sharp = 0.52
+        } else {
+            sharp = 0.16
+        }
+
         return RumbleOutput(
-            continuous: min(1.0, max(grass, kerb) + slip * 0.25),
-            sharp: slip,
+            continuous: continuous,
+            sharp: sharp,
             knock: knock
         )
     }

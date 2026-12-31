@@ -58,6 +58,7 @@ public struct SceneryTree: Sendable {
     public let z: Double
     public let kind: Int
     public let height: Double
+    public var trunkRadius: Double { max(0.32, min(0.66, height * 0.045)) }
 }
 
 public struct SceneryStand: Sendable {
@@ -100,6 +101,12 @@ private struct RawTrackFile: Decodable {
 }
 
 public final class TrackData: @unchecked Sendable {
+    /// Distance from tarmac edge to the solid wooden catch fence (metres).
+    public static let fenceRunOff: Double = 15.0
+    /// Minimum distance from tarmac edge to any solid tree trunk (metres).
+    /// Slightly inside `fenceRunOff` so trees sit further off-track yet remain genuinely hittable!
+    public static let minTreeRunOff: Double = 12.2
+
     public let id: TrackID
     public let name: String
     public let country: String
@@ -207,12 +214,42 @@ public final class TrackData: @unchecked Sendable {
         self.lengthMetres = sAcc
         self.minX = mnX; self.maxX = mxX; self.minZ = mnZ; self.maxZ = mxZ
 
-        self.trees = raw.trees.map {
-            SceneryTree(x: $0[0], y: $0[1], z: $0[2], kind: Int($0[3]), height: $0[4])
-        }
-        self.stands = raw.stands.map {
+        let rawStands = raw.stands.map {
             SceneryStand(x: $0[0], y: $0[1], z: $0[2], along: $0[3], kind: Int($0[4]))
         }
+        self.stands = rawStands
+
+        // Single source of truth for BOTH rendering and solid physics collisions:
+        // push any legacy tree that sits too close to the tarmac edge further back (>= minTreeRunOff),
+        // and cap uniformly at 480 trees so every single rendered tree is solid (zero invisible trees!).
+        let minClear = halfWidth + TrackData.minTreeRunOff
+        var cleanTrees: [SceneryTree] = []
+        let step = max(1, raw.trees.count / 480)
+        for idx in stride(from: 0, to: raw.trees.count, by: step) {
+            let t = raw.trees[idx]
+            var tx = t[0], ty = t[1], tz = t[2]
+            // Find nearest centreline point
+            var bestI = 0
+            var bestD2 = Double.greatestFiniteMagnitude
+            for k in 0..<pts.count {
+                let dx = tx - pts[k].x, dz = tz - pts[k].z
+                let d2 = dx * dx + dz * dz
+                if d2 < bestD2 { bestD2 = d2; bestI = k }
+            }
+            let d = sqrt(bestD2)
+            if d < minClear {
+                let nx = d > 1e-3 ? (tx - pts[bestI].x) / d : pts[bestI].rx
+                let nz = d > 1e-3 ? (tz - pts[bestI].z) / d : pts[bestI].rz
+                let push = minClear + Double((idx * 17) % 5) * 0.45
+                let candX = pts[bestI].x + nx * push
+                let candZ = pts[bestI].z + nz * push
+                // Skip if pushing out drops the tree onto a grandstand or pit garage
+                if rawStands.contains(where: { hypot(candX - $0.x, candZ - $0.z) < 19.0 }) { continue }
+                tx = candX; tz = candZ
+            }
+            cleanTrees.append(SceneryTree(x: tx, y: ty, z: tz, kind: Int(t[3]), height: t[4]))
+        }
+        self.trees = cleanTrees
         self.corners = TrackData.defaultCorners(for: id)
     }
 

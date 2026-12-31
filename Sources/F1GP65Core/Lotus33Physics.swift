@@ -205,7 +205,7 @@ public enum Lotus33Physics {
 
     /// Step physics by `dt` seconds (caller should pass fixed substep, e.g. 1/120 s).
     public static func step(_ s: inout CarPhysicsState, input: DriverInput, setup: CarSetup, track: TrackData, dt: Double, rng: inout UInt32) {
-        s.impactForce = 0
+        s.impactForce = max(0, s.impactForce - dt * 10.0)
 
         // Catch-fence crash recovery countdown
         if s.fenceCrashTimer > 0 {
@@ -217,10 +217,21 @@ public enum Lotus33Physics {
             s.z += (-sin(s.yaw) * s.vx + cos(s.yaw) * s.vz) * dt
             s.rpm = s.engineRunning ? max(idleRPM, s.rpm - 4500 * dt) : 0
             let proj = track.project(x: s.x, z: s.z, hintIndex: s.segmentIndex)
+            let hardFenceLimit = track.halfWidth + TrackData.fenceRunOff - 0.85
+            if abs(proj.latOffset) > hardFenceLimit {
+                let clampedLat = proj.latOffset > 0 ? hardFenceLimit : -hardFenceLimit
+                let samp = track.sample(index: proj.index, t: proj.t)
+                s.x = samp.x + samp.rx * clampedLat
+                s.z = samp.z + samp.rz * clampedLat
+                s.latOffset = clampedLat
+                s.vx *= -0.15
+                s.vz *= 0.45
+            } else {
+                s.latOffset = proj.latOffset
+            }
             s.segmentIndex = proj.index
             s.segmentT = proj.t
             s.trackS = proj.s
-            s.latOffset = proj.latOffset
             s.y = proj.y
             if s.fenceCrashTimer == 0 {
                 // Re-place gently just inside the verge, in Neutral ready to pull away
@@ -553,24 +564,74 @@ public enum Lotus33Physics {
         }
         s.y = proj.y + s.rideHeight
 
-        // Catch-fence / barrier boundary (road half-width + generous grass run-off)
-        let fenceLimit = track.halfWidth + 8.5
+        // Solid tree trunk collisions (exact same `track.trees` rendered in 3D)
+        if abs(s.latOffset) > track.halfWidth + TrackData.minTreeRunOff - 2.2 {
+            let carRadius = 1.02
+            for tree in track.trees {
+                let dx = s.x - tree.x
+                let dz = s.z - tree.z
+                let minD = carRadius + tree.trunkRadius
+                let d2 = dx * dx + dz * dz
+                if d2 < minD * minD {
+                    let d = max(1e-4, sqrt(d2))
+                    let nx = dx / d, nz = dz / d
+                    // Push cleanly outside solid trunk
+                    s.x = tree.x + nx * (minD + 0.08)
+                    s.z = tree.z + nz * (minD + 0.08)
+                    let wx = cos(s.yaw) * s.vx + sin(s.yaw) * s.vz
+                    let wz = -sin(s.yaw) * s.vx + cos(s.yaw) * s.vz
+                    let vn = wx * nx + wz * nz
+                    let speed = hypot(wx, wz)
+                    if vn < 0 {
+                        let newWx = wx - 1.32 * vn * nx
+                        let newWz = wz - 1.32 * vn * nz
+                        s.vx = (cos(s.yaw) * newWx - sin(s.yaw) * newWz) * 0.48
+                        s.vz = (sin(s.yaw) * newWx + cos(s.yaw) * newWz) * 0.48
+                        s.yawRate += (nx * wz - nz * wx) * 0.045
+                    }
+                    s.impactForce = max(s.impactForce, min(1.0, max(0.42, speed / 12.0)))
+                    if speed > 11.5 {
+                        s.fenceCrashTimer = 1.9
+                        s.impactForce = 1.0
+                    }
+                    break
+                }
+            }
+        }
+
+        // Solid perimeter catch fence (road half-width + generous 15.0 m run-off; NEVER pass-through!)
+        let fenceLimit = track.halfWidth + TrackData.fenceRunOff - 0.85
         if abs(s.latOffset) > fenceLimit {
-            let impactSpeed = abs(s.vz * 0.4) + abs(s.vx * 0.8)
-            if impactSpeed > 18.0 {
+            let samp = track.sample(index: proj.index, t: proj.t)
+            let sideSign: Double = s.latOffset > 0 ? 1.0 : -1.0
+            let clampedLat = sideSign * (fenceLimit - 0.08)
+            s.x = samp.x + samp.rx * clampedLat
+            s.z = samp.z + samp.rz * clampedLat
+            s.latOffset = clampedLat
+
+            // Reflect outward velocity back off the solid fence (both slow scrubs AND high-speed crashes!)
+            let wx = cos(s.yaw) * s.vx + sin(s.yaw) * s.vz
+            let wz = -sin(s.yaw) * s.vx + cos(s.yaw) * s.vz
+            let outward = (wx * samp.rx + wz * samp.rz) * sideSign
+            let impactSpeed = max(0.0, outward) + abs(s.vz * 0.30)
+            if outward > 0 {
+                let rxOut = samp.rx * sideSign
+                let rzOut = samp.rz * sideSign
+                let newWx = wx - 1.38 * outward * rxOut
+                let newWz = wz - 1.38 * outward * rzOut
+                s.vx = (cos(s.yaw) * newWx - sin(s.yaw) * newWz) * 0.62
+                s.vz = (sin(s.yaw) * newWx + cos(s.yaw) * newWz) * 0.62
+            } else {
+                s.vz *= 0.68
+            }
+
+            if impactSpeed > 16.0 {
                 s.fenceCrashTimer = 1.9
                 s.impactForce = 1.0
-                s.yawRate += (s.latOffset > 0 ? -1 : 1) * 1.6
+                s.yawRate += -sideSign * 1.4
             } else {
-                // Soft scrub off the fence
-                let clampedLat = s.latOffset > 0 ? fenceLimit - 0.15 : -(fenceLimit - 0.15)
-                let samp = track.sample(index: proj.index, t: proj.t)
-                s.x = samp.x + samp.rx * clampedLat
-                s.z = samp.z + samp.rz * clampedLat
-                s.latOffset = clampedLat
-                s.vz *= 0.65
-                s.vx *= -0.25
-                s.impactForce = min(0.85, impactSpeed / 20.0)
+                s.impactForce = max(s.impactForce, min(0.88, max(0.32, impactSpeed / 16.0)))
+                s.yawRate += -sideSign * min(0.8, impactSpeed * 0.06)
             }
         }
     }

@@ -530,8 +530,10 @@ struct Track3DMeshes {
         // Props, fence posts, hay bales, period hoardings, trees, grandstands
         let pb = MeshBuilder()
         let woodCol = SIMD4<Float>(0.38, 0.28, 0.18, 1)
+        let barkDark = SIMD4<Float>(0.26, 0.18, 0.12, 1)
+        let pineBark = SIMD4<Float>(0.32, 0.19, 0.13, 1)
         let baleCol = SIMD4<Float>(0.76, 0.64, 0.32, 1)
-        let postDist = hw + 8.6
+        let postDist = hw + Float(TrackData.fenceRunOff)
 
         for i in stride(from: 0, to: n, by: 4) {
             let p0 = track.points[i]
@@ -543,43 +545,85 @@ struct Track3DMeshes {
             for side in [Float(-1), Float(1)] {
                 let base0 = c0 + r0 * (side * postDist)
                 let base1 = c1 + r1 * (side * postDist)
-                pb.box(center: base0 + SIMD3(0, 0.65, 0), half: SIMD3(0.09, 0.65, 0.09), col: woodCol, mat: MatID.building, roughness: 0.9)
-                // Horizontal wooden rail between posts
-                pb.tube(from: base0 + SIMD3(0, 1.05, 0), to: base1 + SIMD3(0, 1.05, 0), r0: 0.055, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
-                pb.tube(from: base0 + SIMD3(0, 0.55, 0), to: base1 + SIMD3(0, 0.55, 0), r0: 0.055, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
+                // Sturdier solid timber catch-fence posts + 3 horizontal rails
+                pb.box(center: base0 + SIMD3(0, 0.72, 0), half: SIMD3(0.11, 0.72, 0.11), col: woodCol, mat: MatID.building, roughness: 0.9)
+                pb.tube(from: base0 + SIMD3(0, 1.24, 0), to: base1 + SIMD3(0, 1.24, 0), r0: 0.062, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
+                pb.tube(from: base0 + SIMD3(0, 0.80, 0), to: base1 + SIMD3(0, 0.80, 0), r0: 0.060, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
+                pb.tube(from: base0 + SIMD3(0, 0.36, 0), to: base1 + SIMD3(0, 0.36, 0), r0: 0.060, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
             }
             // Iconic 1965 hay bales outside corners!
             if abs(p0.curvature) > 0.008 && (i % 8 == 0) {
                 let outSide: Float = p0.curvature > 0 ? -1 : 1
-                let bPos = c0 + r0 * (outSide * (hw + 4.2))
+                let bPos = c0 + r0 * (outSide * (hw + 6.5))
                 pb.box(center: bPos + SIMD3(0, 0.42, 0), half: SIMD3(0.75, 0.42, 0.55), yaw: atan2(Float(p0.tx), Float(p0.tz)), col: baleCol, mat: MatID.bale, roughness: 0.95)
             }
             // Vintage period hoardings along main straight & bends
             if i % 24 == 0 && abs(p0.curvature) < 0.005 {
                 let boardYaw = atan2(Float(p0.tx), Float(p0.tz)) + .pi * 0.5
                 let bCol: SIMD4<Float> = (i / 24) % 3 == 0 ? SIMD4(0.06, 0.28, 0.14, 1) : ((i / 24) % 3 == 1 ? SIMD4(0.78, 0.18, 0.14, 1) : SIMD4(0.90, 0.74, 0.16, 1))
-                let bp = c0 - r0 * (hw + 6.2)
+                let bp = c0 - r0 * (hw + 11.5)
                 pb.box(center: bp + SIMD3(0, 0.65, 0), half: SIMD3(2.8, 0.55, 0.12), yaw: boardYaw, col: bCol, mat: MatID.bale, roughness: 0.65)
             }
         }
 
-        // Sculpted multi-cluster 3D British trees (keep top 600 closest/spread so GPU stays blazing fast!)
-        let treeStep = max(1, track.trees.count / 520)
-        for idx in stride(from: 0, to: track.trees.count, by: treeStep) {
-            let t = track.trees[idx]
-            let h = Float(max(5.5, min(17.0, t.height * 1.15)))
+        // Realistic multi-species 3D British countryside trees (EVERY tree in `track.trees` is rendered & solid!)
+        for (idx, t) in track.trees.enumerated() {
+            let h = Float(max(6.2, min(17.5, t.height * 1.15)))
             let base = SIMD3<Float>(Float(t.x), Float(t.y), Float(t.z))
-            pb.tube(from: base, to: base + SIMD3(0, h * 0.42, 0), r0: h * 0.055, r1: h * 0.032, segs: 6, col: woodCol, mat: MatID.building, roughness: 0.92, caps: false)
-            let cBase: SIMD4<Float>
-            switch t.kind % 3 {
-            case 0: cBase = SIMD4(0.14, 0.34, 0.11, 1)
-            case 1: cBase = SIMD4(0.18, 0.30, 0.10, 1)
-            default: cBase = SIMD4(0.11, 0.26, 0.10, 1)
+            let tr = Float(t.trunkRadius)
+            let yaw = Float((idx * 137) % 360) * (.pi / 180.0)
+            let cy = cos(yaw), sy = sin(yaw)
+            func rot(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> {
+                base + SIMD3(x * cy - z * sy, y, x * sy + z * cy)
             }
-            let rMain = h * 0.30
-            pb.ellipsoid(center: base + SIMD3(0, h * 0.58, 0), radii: SIMD3(rMain * 1.12, rMain * 0.88, rMain * 1.05), stacks: 5, slices: 8, col: cBase, mat: MatID.foliage, roughness: 0.85)
-            pb.ellipsoid(center: base + SIMD3(rMain * 0.42, h * 0.52, -rMain * 0.28), radii: SIMD3(rMain * 0.72, rMain * 0.62, rMain * 0.68), stacks: 4, slices: 7, col: cBase * SIMD4(1.12, 1.16, 0.95, 1), mat: MatID.foliage, roughness: 0.85)
-            pb.ellipsoid(center: base + SIMD3(-rMain * 0.38, h * 0.70, rMain * 0.22), radii: SIMD3(rMain * 0.66, rMain * 0.56, rMain * 0.64), stacks: 4, slices: 7, col: cBase * SIMD4(1.22, 1.24, 1.02, 1), mat: MatID.foliage, roughness: 0.85)
+
+            if t.kind % 4 == 2 {
+                // Scots Pine / British Conifer: tall reddish bark trunk + crisp tapered needle-bough cone tiers
+                pb.tube(from: base, to: base + SIMD3(0, h * 0.22, 0), r0: tr * 1.25, r1: tr * 0.85, segs: 7, col: pineBark, mat: MatID.building, roughness: 0.94, caps: false)
+                pb.tube(from: base + SIMD3(0, h * 0.22, 0), to: base + SIMD3(0, h * 0.86, 0), r0: tr * 0.85, r1: tr * 0.20, segs: 7, col: pineBark, mat: MatID.building, roughness: 0.94, caps: false)
+                let needleDark = SIMD4<Float>(0.08, 0.20, 0.09, 1)
+                let needleMid  = SIMD4<Float>(0.11, 0.25, 0.11, 1)
+                let needleLit  = SIMD4<Float>(0.15, 0.30, 0.12, 1)
+                let tiers: [(y0: Float, y1: Float, r0: Float, r1: Float, col: SIMD4<Float>)] = [
+                    (0.28, 0.50, h * 0.23, h * 0.08, needleDark),
+                    (0.42, 0.64, h * 0.19, h * 0.06, needleMid),
+                    (0.56, 0.78, h * 0.15, h * 0.04, needleMid),
+                    (0.70, 0.93, h * 0.11, h * 0.01, needleLit),
+                ]
+                for (y0, y1, r0, r1, col) in tiers {
+                    pb.tube(from: base + SIMD3(0, h * y0, 0), to: base + SIMD3(0, h * y1, 0), r0: r0, r1: r1, segs: 9, col: col, mat: MatID.foliage, roughness: 0.86, caps: true)
+                }
+            } else {
+                // English Oak / Beech / Elm: flared root collar, gently crooked trunk, visible fork branches, multi-lobe canopy
+                let fork = rot(h * 0.025, h * 0.34, h * 0.015)
+                pb.tube(from: base, to: base + SIMD3(0, h * 0.10, 0), r0: tr * 1.45, r1: tr * 1.00, segs: 8, col: barkDark, mat: MatID.building, roughness: 0.95, caps: false)
+                pb.tube(from: base + SIMD3(0, h * 0.10, 0), to: fork, r0: tr * 1.00, r1: tr * 0.68, segs: 7, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
+                // 3 primary diverging branches visible underneath the canopy skirt
+                let b1 = rot(h * 0.17, h * 0.56, h * 0.09)
+                let b2 = rot(-h * 0.15, h * 0.54, h * 0.12)
+                let b3 = rot(h * 0.02, h * 0.60, -h * 0.16)
+                pb.tube(from: fork, to: b1, r0: tr * 0.48, r1: tr * 0.18, segs: 5, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
+                pb.tube(from: fork, to: b2, r0: tr * 0.46, r1: tr * 0.18, segs: 5, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
+                pb.tube(from: fork, to: b3, r0: tr * 0.44, r1: tr * 0.16, segs: 5, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
+
+                let leafBase: SIMD4<Float>
+                switch t.kind % 4 {
+                case 0: leafBase = SIMD4(0.13, 0.29, 0.10, 1) // deep English oak
+                case 1: leafBase = SIMD4(0.17, 0.30, 0.10, 1) // warm olive elm
+                default: leafBase = SIMD4(0.12, 0.24, 0.09, 1) // darker beech
+                }
+                let shade = leafBase * SIMD4(0.76, 0.80, 0.84, 1)
+                let sunlit = SIMD4(min(1, leafBase.x * 1.32), min(1, leafBase.y * 1.28), min(1, leafBase.z * 0.96), 1)
+                let rm = h * 0.24
+                // Shaded lower outer boughs
+                pb.ellipsoid(center: rot(h * 0.16, h * 0.53, h * 0.08), radii: SIMD3(rm * 0.92, rm * 0.58, rm * 0.86), stacks: 5, slices: 8, col: shade, mat: MatID.foliage, roughness: 0.87)
+                pb.ellipsoid(center: rot(-h * 0.16, h * 0.51, h * 0.10), radii: SIMD3(rm * 0.88, rm * 0.56, rm * 0.82), stacks: 5, slices: 8, col: shade, mat: MatID.foliage, roughness: 0.87)
+                pb.ellipsoid(center: rot(h * 0.01, h * 0.55, -h * 0.15), radii: SIMD3(rm * 0.85, rm * 0.60, rm * 0.88), stacks: 5, slices: 8, col: leafBase, mat: MatID.foliage, roughness: 0.86)
+                // Broad mid crown + warm sunlit upper lobes
+                pb.ellipsoid(center: rot(0.0, h * 0.66, 0.0), radii: SIMD3(rm * 1.05, rm * 0.72, rm * 0.96), stacks: 5, slices: 9, col: leafBase, mat: MatID.foliage, roughness: 0.85)
+                pb.ellipsoid(center: rot(h * 0.12, h * 0.74, -h * 0.06), radii: SIMD3(rm * 0.74, rm * 0.56, rm * 0.70), stacks: 4, slices: 7, col: sunlit, mat: MatID.foliage, roughness: 0.83)
+                pb.ellipsoid(center: rot(-h * 0.10, h * 0.77, h * 0.08), radii: SIMD3(rm * 0.68, rm * 0.52, rm * 0.66), stacks: 4, slices: 7, col: sunlit, mat: MatID.foliage, roughness: 0.83)
+            }
         }
 
         // Detailed 3D period grandstands (kind == 0) & 1965 open-bay brick pit garages (kind == 1)

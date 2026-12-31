@@ -170,18 +170,22 @@ final class PadRumble {
     private var player: CHHapticAdvancedPatternPlayer?
     private weak var engine: CHHapticEngine?
     private var lastHum: Float = 0
+    private var lastSharp: Float = 0.25
+    private var lastKnockTime: Double = 0
 
-    func play(_ out: RumbleOutput) {
-        if out.knock > 0.12 {
+    func play(_ out: RumbleOutput, now: Double = CACurrentMediaTime()) {
+        if out.knock > 0.14 && (now - lastKnockTime) > 0.085 {
+            lastKnockTime = now
             sharedControllerMonitor.playRumble(
-                impactIntensity: out.knock, impactSharpness: 0.82,
-                continuousIntensity: out.knock * 0.7, continuousSharpness: 0.45,
-                duration: 0.14, decayTail: true
+                impactIntensity: min(1.0, out.knock), impactSharpness: max(0.55, out.sharp),
+                continuousIntensity: min(1.0, out.knock * 0.72), continuousSharpness: 0.45,
+                duration: 0.11, decayTail: true
             )
         }
-        let hum = max(0, min(1, out.continuous + out.sharp * 0.35))
+        let hum = max(0, min(1, out.continuous))
+        let sharp = max(0.05, min(0.95, out.sharp))
         let motors = sharedControllerMonitor.haptics
-        if hum < 0.02 || motors == nil || motors !== engine {
+        if hum < 0.03 || motors == nil || motors !== engine {
             try? player?.stop(atTime: CHHapticTimeImmediate)
             player = nil
             lastHum = 0
@@ -195,18 +199,24 @@ final class PadRumble {
                     eventType: .hapticContinuous,
                     parameters: [
                         CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.25),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5),
                     ],
                     relativeTime: 0, duration: 100
                 )
                 let p = try motors.makeAdvancedPlayer(with: CHHapticPattern(events: [ev], parameters: []))
                 p.loopEnabled = true
-                try p.sendParameters([CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0)], atTime: CHHapticTimeImmediate)
+                try p.sendParameters([
+                    CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0),
+                    CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: sharp, relativeTime: 0),
+                ], atTime: CHHapticTimeImmediate)
                 try p.start(atTime: CHHapticTimeImmediate)
-                player = p; engine = motors; lastHum = hum
-            } else if abs(hum - lastHum) > 0.03 {
-                try player?.sendParameters([CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0)], atTime: CHHapticTimeImmediate)
-                lastHum = hum
+                player = p; engine = motors; lastHum = hum; lastSharp = sharp
+            } else if abs(hum - lastHum) > 0.025 || abs(sharp - lastSharp) > 0.08 {
+                try player?.sendParameters([
+                    CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: hum, relativeTime: 0),
+                    CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: sharp, relativeTime: 0),
+                ], atTime: CHHapticTimeImmediate)
+                lastHum = hum; lastSharp = sharp
             }
         } catch {
             player = nil
@@ -439,10 +449,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         sim.tick(frameDT: dt, rawInput: input)
         audio.update(sim: sim)
-        if joystickMode && sim.screen == .racing && !sim.paused {
-            rumble.play(sim.playerRumble)
+        if joystickMode && sim.screen == .racing && !sim.paused && !sim.demoActive {
+            rumble.play(sim.playerRumble, now: now)
         } else {
-            rumble.play(RumbleOutput())
+            rumble.play(RumbleOutput(), now: now)
         }
 
         guard let drawable = view.currentDrawable,
