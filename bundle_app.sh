@@ -17,8 +17,17 @@ for b in "$BIN_DIR"/*.bundle; do
     [ -e "$b" ] && cp -R "$b" "$APP/Contents/Resources/"
 done
 
-# Build macOS .icns icon from icon_car.png if present
-ICON_SRC="$ROOT/Sources/F1GP65Core/Resources/Art/icon_car.png"
+# Build macOS .icns icon from assets/AppIcon.png (reframed from AppIcon_artwork.png via BBCGameKit),
+# falling back to Sources/F1GP65Core/Resources/Art/icon_car.png if absent.
+REFRAME="$HOME/Developer/BBCGameKit/Tools/reframe_icon.swift"
+if [ -f "$ROOT/assets/AppIcon_artwork.png" ] && [ -f "$REFRAME" ]; then
+    mkdir -p "$ROOT/assets"
+    if [ ! -f "$ROOT/assets/AppIcon.png" ] || [ "$ROOT/assets/AppIcon_artwork.png" -nt "$ROOT/assets/AppIcon.png" ]; then
+        swift "$REFRAME" "$ROOT/assets/AppIcon_artwork.png" "$ROOT/assets/AppIcon.png"
+    fi
+fi
+ICON_SRC="$ROOT/assets/AppIcon.png"
+[ -f "$ICON_SRC" ] || ICON_SRC="$ROOT/Sources/F1GP65Core/Resources/Art/icon_car.png"
 if [ -f "$ICON_SRC" ]; then
     ICONSET="$BUILD_DIR/AppIcon.iconset"
     rm -rf "$ICONSET" && mkdir -p "$ICONSET"
