@@ -21,6 +21,7 @@ enum MatID {
     static let foliage: Float = 8
     static let bale: Float = 9
     static let racingLine: Float = 10
+    static let perspex: Float = 11
 }
 
 final class GPUMesh {
@@ -161,7 +162,8 @@ struct Lotus33Meshes {
     let driver: GPUMesh         // Shown on rival cars & Chase Cam (hidden inside cockpit!)
     let wheelFront: GPUMesh     // Narrow 5.00-15 Dunlop R6 + alloy wobbly-web rim + spinner
     let wheelRear: GPUMesh      // Wider 6.50-15 Dunlop R6 + alloy wobbly-web rim + spinner
-    let steeringWheel: GPUMesh  // 3-spoke walnut wood-rim wheel rotated live inside cockpit!
+    let steeringWheel: GPUMesh  // 3-spoke oxblood leather & alloy Lotus 33 wheel rotated live inside cockpit!
+    let windscreen: GPUMesh     // Curved translucent wrap-around 1965 Perspex windscreen
 
     static func build(device: MTLDevice) -> Lotus33Meshes {
         // Coordinate convention: local +Z = forward (nose), +Y = up, +X = right
@@ -223,6 +225,50 @@ struct Lotus33Meshes {
             paintB.tri(noseC, rings.last![kn].0, rings.last![k].0, n0: SIMD3(0,0,1), n1: SIMD3(0,0,1), n2: SIMD3(0,0,1), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
         }
 
+        // 1b. Sleek contoured monocoque cockpit side coaming lips & scuttle cowl
+        // Follows the cigar fuselage curvature so exterior views stay smooth while cockpit view has real green tub sides!
+        for side in [Float(-1), Float(1)] {
+            let coamPts: [(z: Float, xin: Float, xmid: Float, xout: Float, ytop: Float, ymid: Float, ybot: Float)] = [
+                (-0.40, 0.258, 0.312, 0.356, 0.580, 0.540, 0.440),
+                (-0.22, 0.268, 0.326, 0.372, 0.596, 0.556, 0.440),
+                ( 0.04, 0.268, 0.328, 0.374, 0.596, 0.552, 0.435),
+                ( 0.28, 0.260, 0.320, 0.366, 0.588, 0.542, 0.425),
+                ( 0.48, 0.236, 0.298, 0.348, 0.574, 0.526, 0.415),
+                ( 0.56, 0.205, 0.272, 0.326, 0.558, 0.506, 0.405),
+            ]
+            for i in 0..<(coamPts.count - 1) {
+                let a = coamPts[i], b = coamPts[i + 1]
+                let xi0 = side * a.xin, xm0 = side * a.xmid, xo0 = side * a.xout
+                let xi1 = side * b.xin, xm1 = side * b.xmid, xo1 = side * b.xout
+                if side > 0 {
+                    // Inner rolled top lip
+                    paintB.quad(SIMD3(xi0, a.ytop, a.z), SIMD3(xi1, b.ytop, b.z), SIMD3(xm1, b.ymid + 0.025, b.z), SIMD3(xm0, a.ymid + 0.025, a.z), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+                    // Smooth outer shoulder rounding into fuselage side
+                    paintB.quad(SIMD3(xm0, a.ymid + 0.025, a.z), SIMD3(xm1, b.ymid + 0.025, b.z), SIMD3(xo1, b.ybot, b.z), SIMD3(xo0, a.ybot, a.z), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+                    // Inner BRG coaming upper bevel facing driver
+                    paintB.quad(SIMD3(xi0, a.ytop - 0.075, a.z), SIMD3(xi1, b.ytop - 0.075, b.z), SIMD3(xi1, b.ytop, b.z), SIMD3(xi0, a.ytop, a.z), col: brg, mat: MatID.carPaint, metallic: 0.16, roughness: 0.22)
+                } else {
+                    paintB.quad(SIMD3(xm0, a.ymid + 0.025, a.z), SIMD3(xm1, b.ymid + 0.025, b.z), SIMD3(xi1, b.ytop, b.z), SIMD3(xi0, a.ytop, a.z), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+                    paintB.quad(SIMD3(xo0, a.ybot, a.z), SIMD3(xo1, b.ybot, b.z), SIMD3(xm1, b.ymid + 0.025, b.z), SIMD3(xm0, a.ymid + 0.025, a.z), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+                    paintB.quad(SIMD3(xi0, a.ytop, a.z), SIMD3(xi1, b.ytop, b.z), SIMD3(xi1, b.ytop - 0.075, b.z), SIMD3(xi0, a.ytop - 0.075, a.z), col: brg, mat: MatID.carPaint, metallic: 0.16, roughness: 0.22)
+                }
+            }
+        }
+        // Curved BRG front scuttle deck closing smoothly under the Perspex windscreen base
+        let scutSegs = 16
+        for i in 0..<scutSegs {
+            let t0 = -1.0 + 2.0 * Float(i) / Float(scutSegs)
+            let t1 = -1.0 + 2.0 * Float(i + 1) / Float(scutSegs)
+            func sp(_ t: Float, _ zOff: Float, _ yDrop: Float) -> SIMD3<Float> {
+                let x = sin(t * 1.25) * 0.345
+                let z = 0.51 - 0.16 * (t * t) + zOff
+                let y = 0.586 - 0.026 * (t * t) - yDrop
+                return SIMD3(x, y, z)
+            }
+            paintB.quad(sp(t0, -0.05, 0.015), sp(t0, 0.09, 0.022), sp(t1, 0.09, 0.022), sp(t1, -0.05, 0.015),
+                        col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+        }
+
         // 2. Racing stripe (rear engine deck + front nosecone — NOT across cockpit!)
         // Winding gives outward +Y normal so sunlit Lotus Yellow glows cleanly!
         let stripeB = MeshBuilder()
@@ -245,8 +291,16 @@ struct Lotus33Meshes {
         let detB = MeshBuilder()
         // Recessed dark radiator mesh
         detB.ellipsoid(center: SIMD3(0, 0.28, 1.91), radii: SIMD3(0.11, 0.068, 0.05), stacks: 6, slices: 12, col: dark, mat: MatID.metal, metallic: 0.3, roughness: 0.7)
-        // Dark cockpit interior floor/walls
+        // Dark cockpit interior floor & brushed-alloy inner monocoque side walls
         detB.box(center: SIMD3(0, 0.36, 0.10), half: SIMD3(0.24, 0.08, 0.36), col: dark, mat: MatID.tyre, roughness: 0.9)
+        let innerWall = SIMD4<Float>(0.24, 0.25, 0.27, 1)
+        for side in [Float(-1), Float(1)] {
+            detB.box(center: SIMD3(side * 0.268, 0.48, 0.08), half: SIMD3(0.012, 0.095, 0.40), col: innerWall, mat: MatID.metal, metallic: 0.45, roughness: 0.55)
+            // Small chrome rivets along the inner monocoque tub wall
+            for rz in stride(from: Float(-0.22), through: Float(0.38), by: 0.15) {
+                detB.ellipsoid(center: SIMD3(side * 0.255, 0.558, rz), radii: SIMD3(0.005, 0.005, 0.005), stacks: 4, slices: 6, col: chrome, mat: MatID.metal, metallic: 0.96, roughness: 0.15)
+            }
+        }
         // Number roundel on nose
         detB.ellipsoid(center: SIMD3(0, 0.48, 1.32), radii: SIMD3(0.13, 0.018, 0.16), stacks: 6, slices: 16, col: white, mat: MatID.carPaint, roughness: 0.28)
         // Exposed front & rear tubular chrome double wishbones
@@ -274,17 +328,56 @@ struct Lotus33Meshes {
             detB.tube(from: SIMD3(side*0.22, 0.54, -1.55), to: SIMD3(side*0.19, 0.56, -1.96), r0: 0.032, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
             detB.tube(from: SIMD3(side*0.17, 0.38, -0.95), to: SIMD3(side*0.19, 0.46, -1.55), r0: 0.025, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
 
-            // Twin chrome bullet wing mirrors
-            detB.tube(from: SIMD3(side*0.26, 0.52, 0.54), to: SIMD3(side*0.39, 0.62, 0.56), r0: 0.008, segs: 6, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
-            detB.ellipsoid(center: SIMD3(side*0.40, 0.63, 0.56), radii: SIMD3(0.048, 0.042, 0.055), stacks: 8, slices: 12, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
+            // Twin chrome bullet wing mirrors firmly bolted onto the BRG monocoque side coamings!
+            let baseP = SIMD3<Float>(side * 0.296, 0.562, 0.495)
+            let podP  = SIMD3<Float>(side * 0.354, 0.648, 0.495)
+            // Bolted alloy mounting flange seated deeply into the green tub shoulder
+            detB.tube(from: baseP + SIMD3(0, -0.028, 0), to: baseP + SIMD3(0, 0.012, 0), r0: 0.030, r1: 0.020, segs: 14, col: alloy, mat: MatID.metal, metallic: 0.94, roughness: 0.22)
+            for rb in [Float(-0.014), Float(0.014)] {
+                detB.ellipsoid(center: baseP + SIMD3(0, 0.013, rb), radii: SIMD3(0.0042, 0.0042, 0.0042), stacks: 4, slices: 6, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.12)
+            }
+            // Rigid tapered chrome stalk rising cleanly from the mounting flange to the mirror housing
+            detB.tube(from: baseP + SIMD3(0, 0.006, 0), to: podP, r0: 0.011, r1: 0.008, segs: 10, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
+            // Streamlined chrome mirror pod + bright reflective glass disc facing driver (-Z)
+            detB.ellipsoid(center: podP, radii: SIMD3(0.044, 0.042, 0.048), stacks: 8, slices: 14, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
+            detB.tube(from: podP + SIMD3(0, 0, -0.040), to: podP + SIMD3(0, 0, -0.049), r0: 0.036, r1: 0.035, segs: 18, col: SIMD4(0.76, 0.84, 0.90, 1), mat: MatID.metal, metallic: 1.0, roughness: 0.04)
         }
         // ZF gearbox
         detB.tube(from: SIMD3(0, 0.30, -1.24), to: SIMD3(0, 0.30, -1.72), r0: 0.125, r1: 0.105, segs: 14, col: alloy, mat: MatID.metal, metallic: 0.85, roughness: 0.30)
         // Smooth chrome roll hoop (top arc)
         detB.torusZ(center: SIMD3(0, 0.58, -0.34), majorR: 0.21, minorR: 0.019, majorSegs: 20, minorSegs: 10, arcStart: 0, arcEnd: .pi, scale: SIMD3(0.92, 1.22, 1.0), col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.09)
         detB.tube(from: SIMD3(0, 0.835, -0.34), to: SIMD3(0, 0.56, -0.78), r0: 0.015, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.09)
-        // Thin windscreen edge arch
-        detB.torusZ(center: SIMD3(0, 0.56, 0.48), majorR: 0.27, minorR: 0.008, majorSegs: 18, minorSegs: 8, arcStart: 0.2, arcEnd: .pi - 0.2, scale: SIMD3(1.05, 0.42, 1.0), col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
+
+        // 3b. Curved wrap-around 1965 Perspex windscreen + riveted lower trim strip + delicate top edge bead
+        let glassB = MeshBuilder()
+        let wsSegs = 24
+        func wsBottom(_ t: Float) -> SIMD3<Float> {
+            SIMD3(sin(t * 1.25) * 0.335, 0.568 - 0.022 * (t * t), 0.515 - 0.165 * (t * t))
+        }
+        func wsTop(_ t: Float) -> SIMD3<Float> {
+            let b = wsBottom(t)
+            return SIMD3(b.x * 0.97, 0.692 - 0.102 * (t * t), b.z - 0.068 * (1.0 - 0.35 * t * t))
+        }
+        let perspexTint = SIMD4<Float>(0.76, 0.88, 0.94, 0.20)
+        for i in 0..<wsSegs {
+            let t0 = -1.0 + 2.0 * Float(i) / Float(wsSegs)
+            let t1 = -1.0 + 2.0 * Float(i + 1) / Float(wsSegs)
+            let u0 = Float(i) / Float(wsSegs), u1 = Float(i + 1) / Float(wsSegs)
+            let b0 = wsBottom(t0), b1 = wsBottom(t1)
+            let p0 = wsTop(t0), p1 = wsTop(t1)
+            // Translucent Perspex pane with UVs so upper-edge refraction sheen renders cleanly
+            glassB.quad(b0, p0, p1, b1, col: perspexTint, mat: MatID.perspex,
+                        uva: SIMD2(u0, 0), uvb: SIMD2(u0, 1), uvc: SIMD2(u1, 1), uvd: SIMD2(u1, 0),
+                        metallic: 0.05, roughness: 0.06)
+            // Riveted brushed-alloy base strip seated flush into the BRG scuttle
+            detB.tube(from: b0 + SIMD3(0, 0.002, 0), to: b1 + SIMD3(0, 0.002, 0), r0: 0.009, segs: 8, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.24)
+            // Very fine polished top edge bead attached seamlessly along the top of the Perspex glass
+            detB.tube(from: p0, to: p1, r0: 0.0036, segs: 6, col: SIMD4(0.86, 0.92, 0.96, 1), mat: MatID.metal, metallic: 0.95, roughness: 0.12)
+            // Chrome mounting rivets every 3rd segment
+            if i % 3 == 1 {
+                detB.ellipsoid(center: b0 + SIMD3(0, 0.010, 0.003), radii: SIMD3(0.0045, 0.0045, 0.0045), stacks: 4, slices: 6, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.12)
+            }
+        }
 
         // 4. Driver (hidden in player cockpit view!)
         let drvB = MeshBuilder()
@@ -311,15 +404,28 @@ struct Lotus33Meshes {
             return wb.build(device: device)!
         }
 
-        // 6. 3D 3-spoke walnut wood-rim steering wheel (in XY plane facing -Z driver)
+        // 6. Authentic Lotus 33 3-spoke oxblood leather-wrapped & flat brushed-alloy steering wheel
         let swB = MeshBuilder()
-        swB.torusZ(center: .zero, majorR: 0.145, minorR: 0.0095, majorSegs: 40, minorSegs: 12, col: SIMD4(0.32, 0.14, 0.04, 1), mat: MatID.wood, roughness: 0.18)
-        for ang in [Float(0.10), Float(.pi - 0.10), Float(-.pi * 0.5)] {
-            let p1 = SIMD3<Float>(cos(ang) * 0.14, sin(ang) * 0.14, 0)
-            swB.tube(from: SIMD3(0, 0, -0.004), to: p1, r0: 0.013, r1: 0.011, segs: 8, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.26)
+        let oxbloodLeather = SIMD4<Float>(0.42, 0.115, 0.085, 1)
+        swB.torusZ(center: .zero, majorR: 0.145, minorR: 0.0108, majorSegs: 44, minorSegs: 14, col: oxbloodLeather, mat: MatID.metal, metallic: 0.06, roughness: 0.42)
+        // 3 wide flat brushed-alloy tapered spokes (just like the Lotus 33 R10 & Lotus 25!)
+        for ang in [Float(0.08), Float(.pi - 0.08), Float(-.pi * 0.5)] {
+            let dir = SIMD3<Float>(cos(ang), sin(ang), 0)
+            let perp = SIMD3<Float>(-sin(ang), cos(ang), 0)
+            let rIn: Float = 0.026, rOut: Float = 0.141
+            let hwIn: Float = 0.022, hwOut: Float = 0.011
+            let zf: Float = -0.006, zb: Float = 0.002
+            let a0 = dir * rIn + perp * hwIn, a1 = dir * rIn - perp * hwIn
+            let b0 = dir * rOut + perp * hwOut, b1 = dir * rOut - perp * hwOut
+            swB.quad(a0 + SIMD3(0,0,zf), b0 + SIMD3(0,0,zf), b1 + SIMD3(0,0,zf), a1 + SIMD3(0,0,zf), col: alloy, mat: MatID.metal, metallic: 0.90, roughness: 0.24)
+            swB.quad(a1 + SIMD3(0,0,zb), b1 + SIMD3(0,0,zb), b0 + SIMD3(0,0,zb), a0 + SIMD3(0,0,zb), col: alloy, mat: MatID.metal, metallic: 0.90, roughness: 0.24)
+            swB.quad(a0 + SIMD3(0,0,zb), b0 + SIMD3(0,0,zb), b0 + SIMD3(0,0,zf), a0 + SIMD3(0,0,zf), col: alloy, mat: MatID.metal, metallic: 0.90, roughness: 0.24)
+            swB.quad(a1 + SIMD3(0,0,zf), b1 + SIMD3(0,0,zf), b1 + SIMD3(0,0,zb), a1 + SIMD3(0,0,zb), col: alloy, mat: MatID.metal, metallic: 0.90, roughness: 0.24)
         }
-        swB.tube(from: SIMD3(0, 0, -0.016), to: SIMD3(0, 0, 0.022), r0: 0.036, r1: 0.032, segs: 18, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.22)
-        swB.tube(from: SIMD3(0, 0, -0.020), to: SIMD3(0, 0, -0.014), r0: 0.025, r1: 0.024, segs: 16, col: brg, mat: MatID.carPaint, metallic: 0.2, roughness: 0.2)
+        swB.tube(from: SIMD3(0, 0, -0.016), to: SIMD3(0, 0, 0.022), r0: 0.036, r1: 0.032, segs: 20, col: alloy, mat: MatID.metal, metallic: 0.92, roughness: 0.22)
+        // Yellow & green period centre horn boss badge
+        swB.tube(from: SIMD3(0, 0, -0.020), to: SIMD3(0, 0, -0.015), r0: 0.023, r1: 0.023, segs: 18, col: yellow, mat: MatID.carPaint, metallic: 0.1, roughness: 0.22)
+        swB.tube(from: SIMD3(0, 0, -0.022), to: SIMD3(0, 0, -0.019), r0: 0.011, r1: 0.011, segs: 16, col: brg, mat: MatID.carPaint, metallic: 0.1, roughness: 0.24)
 
         return Lotus33Meshes(
             bodyPaint: paintB.build(device: device)!,
@@ -328,7 +434,8 @@ struct Lotus33Meshes {
             driver: drvB.build(device: device)!,
             wheelFront: makeWheel(radius: 0.29, width: 0.165),
             wheelRear: makeWheel(radius: 0.315, width: 0.215),
-            steeringWheel: swB.build(device: device)!
+            steeringWheel: swB.build(device: device)!,
+            windscreen: glassB.build(device: device)!
         )
     }
 }

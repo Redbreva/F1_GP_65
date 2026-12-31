@@ -374,18 +374,28 @@ final class MetalRenderer {
             }
         }
 
-        // Practice-only translucent Racing Line ribbon
+        // Practice-only translucent Racing Line ribbon + Lotus 33 curved Perspex windscreens
+        enc.setRenderPipelineState(pbrAlphaPipe)
+        enc.setDepthStencilState(depthReadOnly)
         if !isShowroom && sim.phase == .practice && sim.lineMode != .off {
             let lm = sim.lineMode == .conservative ? tm.racingLineConservative : tm.racingLineOptimised
             if let lm {
-                enc.setRenderPipelineState(pbrAlphaPipe)
-                enc.setDepthStencilState(depthReadOnly)
                 enc.setVertexBuffer(lm.buffer, offset: 0, index: 0)
                 enc.setVertexBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
                 enc.setFragmentBytes(&ident, length: MemoryLayout<DrawUniforms>.stride, index: 2)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: lm.vertexCount)
             }
         }
+        // Translucent curved Perspex windscreen on player/showroom car (drawn before HUD & foreground steering wheel)
+        let wsPos = isShowroom ? { let p0 = sim.track.points[sim.track.wrapIndex(5)]; return SIMD3<Float>(Float(p0.x), Float(p0.y), Float(p0.z)) }() : SIMD3(Float(p.x), Float(p.y), Float(p.z))
+        let wsYaw = isShowroom ? { let p0 = sim.track.points[sim.track.wrapIndex(5)]; return atan2(Float(p0.tx), Float(p0.tz)) }() : Float(p.yaw)
+        let wsPitch = isShowroom ? Float(0) : Float(p.pitch)
+        let wsRoll = isShowroom ? Float(0) : Float(p.roll)
+        var wsu = DrawUniforms(model: M4.modelMatrix(pos: wsPos, yaw: wsYaw, pitch: wsPitch, roll: wsRoll), tint: .zero, params: .zero)
+        enc.setVertexBuffer(carMeshes.windscreen.buffer, offset: 0, index: 0)
+        enc.setVertexBytes(&wsu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+        enc.setFragmentBytes(&wsu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.windscreen.vertexCount)
 
         // 3. Crisp translucent 2D HUD / Smiths Binnacle / Menu overlay (drawn BEHIND the foreground 3D wheel!)
         if renderOverlay, let tex = buildHUDTexture(sim: sim, width: width, height: height, isCockpit: isCockpit) {
@@ -520,129 +530,241 @@ final class MetalRenderer {
 
     private func drawVintageDials(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
         let p = sim.player
-        // Always anchored to screen centre (cx = w * 0.5) so Speed, Gear & Revs sit together
-        // in one glance right beside the steering wheel — even on ultrawide Full Screen displays!
+        // Authentic 1965 Lotus 33 R10 / Revs curved crackle-black instrument panel anchored at bottom-centre
+        // behind the foreground 3D oxblood leather steering wheel. Rev counter sits FRONT AND CENTRE.
         let cx = w * 0.5
         let scale = max(0.82, min(1.18, h / 768.0))
-        let r: CGFloat = 58.0 * scale
-        let dashW: CGFloat = 468.0 * scale
-        let dashH: CGFloat = 136.0 * scale
-        let dashX = cx - dashW * 0.5
-        let dashY = h - dashH - 12.0 * scale
-        let dialY = h - r - 30.0 * scale
 
-        // Sculpted dark-brushed-aluminium & padded BRG leather Lotus 33 dashboard cowl
-        let cowl = CGPath(roundedRect: CGRect(x: dashX, y: dashY, width: dashW, height: dashH + 20), cornerWidth: 34 * scale, cornerHeight: 34 * scale, transform: nil)
-        ctx.setFillColor(CGColor(red: 0.06, green: 0.075, blue: 0.07, alpha: 0.90))
-        ctx.addPath(cowl); ctx.fillPath()
-        // Subtle brushed aluminium upper highlight rim
-        ctx.setStrokeColor(CGColor(red: 0.72, green: 0.75, blue: 0.74, alpha: 0.65))
-        ctx.setLineWidth(2.4 * scale)
-        ctx.addPath(cowl); ctx.strokePath()
-        // Inner stitched brass/olive trim line
-        let inner = CGPath(roundedRect: CGRect(x: dashX + 7 * scale, y: dashY + 7 * scale, width: dashW - 14 * scale, height: dashH + 12), cornerWidth: 28 * scale, cornerHeight: 28 * scale, transform: nil)
-        ctx.setStrokeColor(CGColor(red: 0.22, green: 0.34, blue: 0.25, alpha: 0.55))
-        ctx.setLineWidth(1.2 * scale)
-        ctx.addPath(inner); ctx.strokePath()
+        // Curved domed dash panel matching the Lotus 33 cockpit arch
+        let leftX = cx - 224.0 * scale
+        let rightX = cx + 224.0 * scale
+        let shoulderY = h - 118.0 * scale
+        let peakY = h - 166.0 * scale
+        let cowlPath = CGMutablePath()
+        cowlPath.move(to: CGPoint(x: leftX - 10 * scale, y: h + 16))
+        cowlPath.addLine(to: CGPoint(x: leftX, y: shoulderY + 32 * scale))
+        cowlPath.addQuadCurve(to: CGPoint(x: cx, y: peakY), control: CGPoint(x: cx - 150 * scale, y: peakY - 4 * scale))
+        cowlPath.addQuadCurve(to: CGPoint(x: rightX, y: shoulderY + 32 * scale), control: CGPoint(x: cx + 150 * scale, y: peakY - 4 * scale))
+        cowlPath.addLine(to: CGPoint(x: rightX + 10 * scale, y: h + 16))
+        cowlPath.closeSubpath()
 
-        // Vintage corner rivets + toggle switches flanking the centre gear badge
-        let rivetCol = CGColor(red: 0.74, green: 0.76, blue: 0.78, alpha: 0.85)
-        for rx in [dashX + 24 * scale, dashX + dashW - 24 * scale] {
-            for ry in [dashY + 24 * scale, dashY + dashH - 18 * scale] {
-                ctx.setFillColor(rivetCol)
-                ctx.fillEllipse(in: CGRect(x: rx - 2.5 * scale, y: ry - 2.5 * scale, width: 5 * scale, height: 5 * scale))
+        // BRG outer coaming edge rim + dark crackle-black alloy dash face
+        ctx.saveGState()
+        ctx.addPath(cowlPath)
+        ctx.setFillColor(CGColor(red: 0.055, green: 0.06, blue: 0.065, alpha: 0.94))
+        ctx.fillPath()
+        ctx.addPath(cowlPath)
+        ctx.setStrokeColor(CGColor(red: 0.06, green: 0.28, blue: 0.13, alpha: 0.92))
+        ctx.setLineWidth(6.5 * scale)
+        ctx.strokePath()
+        ctx.addPath(cowlPath)
+        ctx.setStrokeColor(CGColor(red: 0.72, green: 0.75, blue: 0.74, alpha: 0.55))
+        ctx.setLineWidth(1.6 * scale)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // Subtle crackle-finish silver rivets framing the panel perimeter (Lotus 33 R10 detail!)
+        let rivetCol = CGColor(red: 0.76, green: 0.78, blue: 0.80, alpha: 0.9)
+        let rivetPts: [CGPoint] = [
+            CGPoint(x: cx - 196 * scale, y: h - 78 * scale),
+            CGPoint(x: cx - 160 * scale, y: h - 122 * scale),
+            CGPoint(x: cx - 98 * scale, y: h - 148 * scale),
+            CGPoint(x: cx + 98 * scale, y: h - 148 * scale),
+            CGPoint(x: cx + 160 * scale, y: h - 122 * scale),
+            CGPoint(x: cx + 196 * scale, y: h - 78 * scale),
+        ]
+        for pt in rivetPts {
+            ctx.setFillColor(rivetCol)
+            ctx.fillEllipse(in: CGRect(x: pt.x - 2.6 * scale, y: pt.y - 2.6 * scale, width: 5.2 * scale, height: 5.2 * scale))
+            ctx.setFillColor(CGColor(red: 0.18, green: 0.20, blue: 0.22, alpha: 0.8))
+            ctx.fillEllipse(in: CGRect(x: pt.x - 0.8 * scale, y: pt.y - 0.8 * scale, width: 1.6 * scale, height: 1.6 * scale))
+        }
+
+        // Helper for crisp vintage white Dymo tape labels under every bulb / switch
+        func drawTapeTag(_ text: String, cx tx: CGFloat, y ty: CGFloat) {
+            let tw = max(24 * scale, CGFloat(text.count) * 6.0 * scale + 8 * scale)
+            let th: CGFloat = 11.5 * scale
+            let rect = CGRect(x: tx - tw * 0.5, y: ty, width: tw, height: th)
+            ctx.setFillColor(CGColor(red: 0.92, green: 0.90, blue: 0.82, alpha: 0.94))
+            ctx.fill(rect)
+            ctx.setStrokeColor(CGColor(red: 0.14, green: 0.14, blue: 0.14, alpha: 0.8))
+            ctx.setLineWidth(0.8 * scale)
+            ctx.stroke(rect)
+            drawString(ctx, text, x: tx - CGFloat(text.count) * 2.35 * scale, y: ty + 1.0 * scale, size: 7.8 * scale, bold: true, color: NSColor(white: 0.08, alpha: 1))
+        }
+
+        // Helper for round chrome-bezel warning jewel bulb with optional glow halo
+        func drawBulb(cx bx: CGFloat, cy by: CGFloat, r br: CGFloat, litCol: CGColor, halo: CGColor?, label: String?) {
+            if let hCol = halo {
+                ctx.setFillColor(hCol)
+                ctx.fillEllipse(in: CGRect(x: bx - br * 1.9, y: by - br * 1.9, width: br * 3.8, height: br * 3.8))
+            }
+            ctx.setFillColor(CGColor(red: 0.72, green: 0.75, blue: 0.78, alpha: 0.95))
+            ctx.fillEllipse(in: CGRect(x: bx - br - 2.2 * scale, y: by - br - 2.2 * scale, width: (br + 2.2 * scale) * 2, height: (br + 2.2 * scale) * 2))
+            ctx.setFillColor(litCol)
+            ctx.fillEllipse(in: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2))
+            // Crisp specular dome highlight
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.34))
+            ctx.fillEllipse(in: CGRect(x: bx - br * 0.55, y: by - br * 0.65, width: br * 0.72, height: br * 0.45))
+            if let lbl = label {
+                drawTapeTag(lbl, cx: bx, y: by + br + 4.0 * scale)
             }
         }
 
-        // Left: Smiths 0–180 MPH Speedometer
-        drawSmiths(ctx: ctx, cx: cx - 152.0 * scale, cy: dialY, r: r, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
-        // Right: Smiths 0–11,000 RPM Tachometer — rotated so redline / optimal upshift (10,200 rpm) points STRAIGHT UP (12 o'clock)!
-        drawSmiths(ctx: ctx, cx: cx + 152.0 * scale, cy: dialY, r: r, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF", redlineAtTwelve: true)
-
-        // High-visibility ivory Gear Badge dead-centre between Speedo & Tach (impossible to miss!)
-        let gr: CGFloat = 29.0 * scale
-        let gy = dialY - 6.0 * scale
-        ctx.setFillColor(CGColor(red: 0.16, green: 0.18, blue: 0.18, alpha: 0.95))
-        ctx.fillEllipse(in: CGRect(x: cx - gr - 4 * scale, y: gy - gr - 4 * scale, width: (gr + 4 * scale) * 2, height: (gr + 4 * scale) * 2))
-        ctx.setFillColor(CGColor(red: 0.94, green: 0.90, blue: 0.78, alpha: 0.98))
-        ctx.fillEllipse(in: CGRect(x: cx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
-        ctx.setStrokeColor(CGColor(red: 0.22, green: 0.20, blue: 0.18, alpha: 0.95))
-        ctx.setLineWidth(2.6 * scale)
-        ctx.strokeEllipse(in: CGRect(x: cx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
-        let gStr = p.gearDisplay
-        drawString(ctx, gStr, x: cx - 8.5 * scale, y: gy - 16.5 * scale, size: 30 * scale, bold: true, color: NSColor(white: 0.08, alpha: 1))
-        drawString(ctx, "GEAR", x: cx - 13.0 * scale, y: gy + gr + 6 * scale, size: 10 * scale, bold: true, color: NSColor(red: 0.80, green: 0.82, blue: 0.78, alpha: 0.9))
-
-        // Shift-light warning jewel above gear badge (amber 9,400+, bright red 10,100+)
-        let slY = dashY + 18.0 * scale
-        let slR: CGFloat = 7.0 * scale
-        let slCol: CGColor
-        if !p.engineRunning {
-            slCol = CGColor(red: 0.35, green: 0.12, blue: 0.10, alpha: 0.85) // ignition lamp dull red
-        } else if p.rpm >= 10100 {
-            slCol = CGColor(red: 1.0, green: 0.16, blue: 0.10, alpha: 1.0)
-        } else if p.rpm >= 9400 {
-            slCol = CGColor(red: 0.98, green: 0.74, blue: 0.12, alpha: 1.0)
-        } else {
-            slCol = CGColor(red: 0.14, green: 0.26, blue: 0.16, alpha: 0.9)
+        // Helper for tiny chrome period toggle switch
+        func drawToggle(cx tx: CGFloat, cy ty: CGFloat, up: Bool, label: String) {
+            ctx.setFillColor(CGColor(red: 0.62, green: 0.65, blue: 0.68, alpha: 0.95))
+            ctx.fillEllipse(in: CGRect(x: tx - 6 * scale, y: ty - 6 * scale, width: 12 * scale, height: 12 * scale))
+            ctx.setFillColor(CGColor(red: 0.16, green: 0.18, blue: 0.20, alpha: 1))
+            ctx.fillEllipse(in: CGRect(x: tx - 3.2 * scale, y: ty - 3.2 * scale, width: 6.4 * scale, height: 6.4 * scale))
+            ctx.setStrokeColor(CGColor(red: 0.88, green: 0.90, blue: 0.92, alpha: 1))
+            ctx.setLineWidth(2.6 * scale)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: tx, y: ty))
+            ctx.addLine(to: CGPoint(x: tx, y: ty + (up ? -9.5 : 8.5) * scale))
+            ctx.strokePath()
+            drawTapeTag(label, cx: tx, y: ty + 10.5 * scale)
         }
-        ctx.setFillColor(CGColor(red: 0.72, green: 0.74, blue: 0.76, alpha: 0.9))
-        ctx.fillEllipse(in: CGRect(x: cx - slR - 2, y: slY - slR - 2, width: (slR + 2) * 2, height: (slR + 2) * 2))
-        ctx.setFillColor(slCol)
-        ctx.fillEllipse(in: CGRect(x: cx - slR, y: slY - slR, width: slR * 2, height: slR * 2))
 
-        // Engine-running / oil-pressure green telltale jewel (left of shift light) & brake lamp (right)
-        let jL = cx - 44 * scale, jR = cx + 44 * scale
-        let jr: CGFloat = 5.0 * scale
-        ctx.setFillColor(p.engineRunning ? CGColor(red: 0.22, green: 0.82, blue: 0.36, alpha: 0.95) : CGColor(red: 0.85, green: 0.20, blue: 0.16, alpha: 0.95))
-        ctx.fillEllipse(in: CGRect(x: jL - jr, y: slY - jr, width: jr * 2, height: jr * 2))
-        ctx.setFillColor(p.brakeApplied > 0.15 ? CGColor(red: 0.96, green: 0.56, blue: 0.12, alpha: 0.95) : CGColor(red: 0.22, green: 0.18, blue: 0.12, alpha: 0.85))
-        ctx.fillEllipse(in: CGRect(x: jR - jr, y: slY - jr, width: jr * 2, height: jr * 2))
+        // 1. FRONT & CENTRE HERO DIAL: Smiths 0–11,000 RPM Tachometer (10,200 rpm redline at 12 o'clock!)
+        let tachR: CGFloat = 60.0 * scale
+        let tachY = h - 76.0 * scale
+        drawSmiths(ctx: ctx, cx: cx, cy: tachY, r: tachR, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF", redlineAtTwelve: true)
 
-        // Compact digital RPM bar flanking the gear badge so upshifts catch in peripheral vision
-        let barW: CGFloat = 46 * scale, barH: CGFloat = 6 * scale
-        let barX = cx - barW * 0.5, barY = gy + gr + 22 * scale
+        // Subtle peripheral RPM bar tucked cleanly right below the rev counter
+        let barW: CGFloat = 74 * scale, barH: CGFloat = 4.5 * scale
+        let barX = cx - barW * 0.5, barY = tachY + tachR + 6 * scale
         ctx.setFillColor(CGColor(red: 0.14, green: 0.16, blue: 0.16, alpha: 0.9))
         ctx.fill(CGRect(x: barX, y: barY, width: barW, height: barH))
         let uRPM = CGFloat(max(0, min(1, p.rpm / 10600.0)))
         ctx.setFillColor(p.rpm >= 10100 ? CGColor(red: 1.0, green: 0.20, blue: 0.14, alpha: 1) : (p.rpm >= 9200 ? CGColor(red: 0.98, green: 0.78, blue: 0.18, alpha: 1) : CGColor(red: 0.28, green: 0.80, blue: 0.44, alpha: 1)))
         ctx.fill(CGRect(x: barX, y: barY, width: barW * uRPM, height: barH))
 
-        // Practice-only G-load / mechanical grip limit warning lamp (strictly OFF in Qualifying & Race)
+        // 2. LEFT: Smiths 0–180 MPH Speedometer (secondary flank dial)
+        let spdR: CGFloat = 42.0 * scale
+        let spdX = cx - 126.0 * scale
+        let spdY = h - 55.0 * scale
+        drawSmiths(ctx: ctx, cx: spdX, cy: spdY, r: spdR, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
+
+        // 3. RIGHT: High-visibility Ivory Gear Badge
+        let gr: CGFloat = 26.0 * scale
+        let gx = cx + 120.0 * scale
+        let gy = h - 62.0 * scale
+        ctx.setFillColor(CGColor(red: 0.74, green: 0.76, blue: 0.78, alpha: 0.95))
+        ctx.fillEllipse(in: CGRect(x: gx - gr - 3.5 * scale, y: gy - gr - 3.5 * scale, width: (gr + 3.5 * scale) * 2, height: (gr + 3.5 * scale) * 2))
+        ctx.setFillColor(CGColor(red: 0.94, green: 0.90, blue: 0.78, alpha: 0.98))
+        ctx.fillEllipse(in: CGRect(x: gx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
+        ctx.setStrokeColor(CGColor(red: 0.20, green: 0.18, blue: 0.16, alpha: 0.95))
+        ctx.setLineWidth(2.4 * scale)
+        ctx.strokeEllipse(in: CGRect(x: gx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
+        let gStr = p.gearDisplay
+        drawString(ctx, gStr, x: gx - 8.2 * scale, y: gy - 15.5 * scale, size: 28 * scale, bold: true, color: NSColor(white: 0.08, alpha: 1))
+        drawTapeTag("GEAR", cx: gx, y: gy + gr + 5 * scale)
+
+        // 4. Labelled / iconified dashboard bulbs (every bulb has a clear meaning!)
+        // SHIFT bulb (upper-right shoulder of central tachometer)
+        let shCol: CGColor
+        let shHalo: CGColor?
+        if p.engineRunning && p.rpm >= 10100 {
+            shCol = CGColor(red: 1.0, green: 0.16, blue: 0.10, alpha: 1.0)
+            shHalo = CGColor(red: 1.0, green: 0.16, blue: 0.10, alpha: 0.34)
+        } else if p.engineRunning && p.rpm >= 9400 {
+            shCol = CGColor(red: 0.98, green: 0.74, blue: 0.12, alpha: 1.0)
+            shHalo = CGColor(red: 0.98, green: 0.74, blue: 0.12, alpha: 0.28)
+        } else {
+            shCol = CGColor(red: 0.22, green: 0.10, blue: 0.09, alpha: 0.92)
+            shHalo = nil
+        }
+        drawBulb(cx: cx + 78 * scale, cy: h - 122 * scale, r: 8.5 * scale, litCol: shCol, halo: shHalo, label: "SHIFT")
+
+        // OIL / IGN bulb (far-left flank above IGN toggle)
+        let oilCol = p.engineRunning
+            ? CGColor(red: 0.20, green: 0.84, blue: 0.34, alpha: 0.98)
+            : CGColor(red: 0.92, green: 0.18, blue: 0.14, alpha: 0.98)
+        let oilHalo = p.engineRunning
+            ? CGColor(red: 0.20, green: 0.84, blue: 0.34, alpha: 0.22)
+            : CGColor(red: 0.92, green: 0.18, blue: 0.14, alpha: 0.28)
+        drawBulb(cx: cx - 180 * scale, cy: h - 72 * scale, r: 7.0 * scale, litCol: oilCol, halo: oilHalo, label: "OIL")
+        drawToggle(cx: cx - 180 * scale, cy: h - 36 * scale, up: p.engineRunning, label: "IGN")
+
+        // BRK bulb (far-right flank above PUMP toggle)
+        let braking = p.brakeApplied > 0.15
+        let brkCol = braking
+            ? CGColor(red: 0.98, green: 0.62, blue: 0.12, alpha: 0.98)
+            : CGColor(red: 0.22, green: 0.16, blue: 0.08, alpha: 0.92)
+        let brkHalo = braking ? CGColor(red: 0.98, green: 0.62, blue: 0.12, alpha: 0.30) : nil
+        drawBulb(cx: cx + 178 * scale, cy: h - 72 * scale, r: 7.0 * scale, litCol: brkCol, halo: brkHalo, label: "BRK")
+        drawToggle(cx: cx + 178 * scale, cy: h - 36 * scale, up: p.engineRunning, label: "PUMP")
+
+        // Practice-only G-load / grip limit indicator bulb with a crisp traction-control SKID icon!
+        // Strictly hidden in Qualifying & Race.
         if sim.phase == .practice {
             let gUse = p.speedMPH > 12.0 ? max(hypot(p.latG, p.longG * 0.65) / 1.25, max(p.frontSlip, p.rearSlip)) : 0.0
-            let gw: CGFloat = 78 * scale, gh: CGFloat = 20 * scale
-            let gx = cx - gw * 0.5
-            let gyLamp = dashY - gh - 6 * scale
             let isRed = gUse >= 0.90
             let isAmber = !isRed && gUse >= 0.72
-
-            if isRed || isAmber {
-                let haloCol = isRed
-                    ? CGColor(red: 1.0, green: 0.18, blue: 0.12, alpha: 0.34)
-                    : CGColor(red: 0.98, green: 0.74, blue: 0.14, alpha: 0.28)
-                let halo = CGPath(roundedRect: CGRect(x: gx - 5 * scale, y: gyLamp - 4 * scale, width: gw + 10 * scale, height: gh + 8 * scale), cornerWidth: 10 * scale, cornerHeight: 10 * scale, transform: nil)
-                ctx.setFillColor(haloCol); ctx.addPath(halo); ctx.fillPath()
-            }
-
-            let housing = CGPath(roundedRect: CGRect(x: gx, y: gyLamp, width: gw, height: gh), cornerWidth: 7 * scale, cornerHeight: 7 * scale, transform: nil)
-            let fillCol: CGColor
-            let textCol: NSColor
+            let kx = cx - 78 * scale
+            let ky = h - 122 * scale
+            let kr: CGFloat = 12.0 * scale
+            let bgCol: CGColor
+            let haloCol: CGColor?
+            let iconCol: CGColor
             if isRed {
-                fillCol = CGColor(red: 0.92, green: 0.16, blue: 0.12, alpha: 0.96)
-                textCol = NSColor.white
+                bgCol = CGColor(red: 0.94, green: 0.14, blue: 0.10, alpha: 0.98)
+                haloCol = CGColor(red: 1.0, green: 0.16, blue: 0.12, alpha: 0.38)
+                iconCol = CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98)
             } else if isAmber {
-                fillCol = CGColor(red: 0.94, green: 0.68, blue: 0.12, alpha: 0.95)
-                textCol = NSColor(white: 0.08, alpha: 1.0)
+                bgCol = CGColor(red: 0.96, green: 0.70, blue: 0.12, alpha: 0.98)
+                haloCol = CGColor(red: 0.98, green: 0.72, blue: 0.14, alpha: 0.32)
+                iconCol = CGColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 0.96)
             } else {
-                fillCol = CGColor(red: 0.08, green: 0.11, blue: 0.09, alpha: 0.78)
-                textCol = NSColor(red: 0.48, green: 0.56, blue: 0.48, alpha: 0.75)
+                bgCol = CGColor(red: 0.11, green: 0.12, blue: 0.12, alpha: 0.94)
+                haloCol = nil
+                iconCol = CGColor(red: 0.44, green: 0.46, blue: 0.44, alpha: 0.78)
             }
-            ctx.setFillColor(fillCol); ctx.addPath(housing); ctx.fillPath()
-            ctx.setStrokeColor(CGColor(red: 0.72, green: 0.74, blue: 0.72, alpha: 0.65))
-            ctx.setLineWidth(1.3 * scale)
-            ctx.addPath(housing); ctx.strokePath()
-            drawString(ctx, isRed ? "GRIP !" : "GRIP", x: cx - (isRed ? 19.0 : 14.0) * scale, y: gyLamp + 3.2 * scale, size: 11.5 * scale, bold: true, color: textCol)
+            if let hCol = haloCol {
+                ctx.setFillColor(hCol)
+                ctx.fillEllipse(in: CGRect(x: kx - kr * 1.85, y: ky - kr * 1.85, width: kr * 3.7, height: kr * 3.7))
+            }
+            // Chrome bezel + recessed dark glass bulb lens
+            ctx.setFillColor(CGColor(red: 0.74, green: 0.76, blue: 0.78, alpha: 0.96))
+            ctx.fillEllipse(in: CGRect(x: kx - kr - 2.2 * scale, y: ky - kr - 2.2 * scale, width: (kr + 2.2 * scale) * 2, height: (kr + 2.2 * scale) * 2))
+            ctx.setFillColor(bgCol)
+            ctx.fillEllipse(in: CGRect(x: kx - kr, y: ky - kr, width: kr * 2, height: kr * 2))
+
+            // Draw classic traction-control / skid icon: rear car silhouette over two wavy tyre tracks
+            ctx.saveGState()
+            ctx.setFillColor(iconCol)
+            ctx.setStrokeColor(iconCol)
+            ctx.setLineWidth(1.6 * scale)
+            ctx.setLineCap(.round)
+            // Car roof & body silhouette
+            let carBody = CGPath(roundedRect: CGRect(x: kx - 6.0 * scale, y: ky - 3.6 * scale, width: 12.0 * scale, height: 3.8 * scale), cornerWidth: 1.5 * scale, cornerHeight: 1.5 * scale, transform: nil)
+            ctx.addPath(carBody); ctx.fillPath()
+            let carRoof = CGMutablePath()
+            carRoof.move(to: CGPoint(x: kx - 4.0 * scale, y: ky - 3.4 * scale))
+            carRoof.addLine(to: CGPoint(x: kx - 2.5 * scale, y: ky - 6.8 * scale))
+            carRoof.addLine(to: CGPoint(x: kx + 2.5 * scale, y: ky - 6.8 * scale))
+            carRoof.addLine(to: CGPoint(x: kx + 4.0 * scale, y: ky - 3.4 * scale))
+            carRoof.closeSubpath()
+            ctx.addPath(carRoof); ctx.fillPath()
+            // Two little tyres sitting on wavy skid marks
+            ctx.fill(CGRect(x: kx - 5.2 * scale, y: ky - 0.1 * scale, width: 2.8 * scale, height: 2.2 * scale))
+            ctx.fill(CGRect(x: kx + 2.4 * scale, y: ky - 0.1 * scale, width: 2.8 * scale, height: 2.2 * scale))
+            for sxOff in [CGFloat(-3.8), CGFloat(3.8)] {
+                let bx = kx + sxOff * scale
+                ctx.move(to: CGPoint(x: bx - 0.8 * scale, y: ky + 2.6 * scale))
+                ctx.addCurve(
+                    to: CGPoint(x: bx - 0.6 * scale, y: ky + 8.0 * scale),
+                    control1: CGPoint(x: bx + 2.0 * scale, y: ky + 4.4 * scale),
+                    control2: CGPoint(x: bx - 2.8 * scale, y: ky + 6.2 * scale)
+                )
+                ctx.strokePath()
+            }
+            ctx.restoreGState()
+            // Subtle glass dome highlight
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))
+            ctx.fillEllipse(in: CGRect(x: kx - kr * 0.55, y: ky - kr * 0.72, width: kr * 0.9, height: kr * 0.42))
+            drawTapeTag("GRIP", cx: kx, y: ky + kr + 3.5 * scale)
         }
     }
 

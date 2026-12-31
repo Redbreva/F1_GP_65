@@ -305,6 +305,18 @@ fragment float4 pbr_frag(
         // RACING LINE RIBBON (translucent glowing tarmac overlay)
         float3 col = albedo * 1.35;
         return float4(acesFilm(col), alpha);
+    } else if (mat == 11) {
+        // CLEAR 1965 PERSPEX WINDSCREEN: double-sided Fresnel sky glint + crisp glassy sheen
+        float ndv = abs(dot(N, V));
+        float fres = pow(1.0 - ndv, 2.2);
+        float3 Nf = dot(N, V) >= 0.0 ? N : -N;
+        float3 R = reflect(-V, Nf);
+        float3 envRef = mix(float3(0.45, 0.56, 0.64), float3(0.92, 0.96, 1.0), clamp(R.y * 0.8 + 0.38, 0.0, 1.0));
+        float glint = pow(max(dot(R, L), 0.0), 72.0) * 1.45;
+        float band = smoothstep(0.60, 0.96, in.uv.y) * 0.14; // faint upper-edge refraction sheen
+        float3 glassCol = mix(albedo, envRef, 0.68) + float3(1.0, 0.96, 0.88) * glint;
+        float glassAlpha = clamp(alpha + fres * 0.34 + glint * 0.36 + band, 0.0, 0.58);
+        return float4(acesFilm(glassCol), glassAlpha);
     }
 
     // Shadow map lookup (soft PCF)
