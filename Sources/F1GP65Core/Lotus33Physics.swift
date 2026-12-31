@@ -121,7 +121,7 @@ public enum Lotus33Physics {
     public static let peakMuTarmac = 1.38      // warm race tarmac peak grip (no aero!)
     public static let peakMuKerb = 1.22        // slightly slicker painted kerb
     public static let peakMuGrass = 0.42       // wet British grass verge
-    public static let brakePeakForce = 7600.0  // N total peak braking force
+    public static let brakePeakForce = 6400.0  // N total peak braking force (~1.20g)
 
     // Steering
     public static let maxSteerAngle = 16.5 * Double.pi / 180.0 // ~16.5 deg lock
@@ -223,7 +223,7 @@ public enum Lotus33Physics {
             s.latOffset = proj.latOffset
             s.y = proj.y
             if s.fenceCrashTimer == 0 {
-                // Re-place gently just inside the verge, ready to drive off
+                // Re-place gently just inside the verge, in Neutral ready to pull away
                 let safeLat = max(-(track.halfWidth - 1.2), min(track.halfWidth - 1.2, proj.latOffset))
                 let samp = track.sample(index: proj.index, t: proj.t)
                 s.x = samp.x + samp.rx * safeLat
@@ -231,6 +231,12 @@ public enum Lotus33Physics {
                 s.yaw = atan2(samp.tx, samp.tz)
                 s.vx = 0; s.vz = 0; s.yawRate = 0
                 s.latOffset = safeLat
+                s.gear = 1 // Reset to Neutral after a crash (stalls keep their gear)
+                s.shiftTimer = 0
+                s.clutch = 1.0
+                s.steerInputSmoothed = 0
+                s.steerWheelAngle = 0
+                s.visualSteerRatio = 0
             }
             return
         }
@@ -368,14 +374,14 @@ public enum Lotus33Physics {
                 } else {
                     s.rpm = max(idleRPM * 0.65, min(revCutRPM + 150, wheelRPM))
                 }
-                // Stall if speed drops way too low in gear with no throttle
+                // Stall if speed drops way too low in gear with no throttle (keep current gear!)
                 if abs(s.vz) < 0.8 && s.throttleApplied < 0.05 && s.rpm < idleRPM * 0.72 {
                     s.engineRunning = false
                     s.rpm = 0
                 } else if s.rpm < revCutRPM {
                     let engTorque = engineTorqueNm(at: s.rpm) * s.throttleApplied
-                    // Engine braking when off throttle
-                    let engBrake = (1.0 - s.throttleApplied) * (0.045 * s.rpm)
+                    // Realistic 1.5L V8 engine braking (~22-28 Nm at high revs — NEVER 400+ Nm lockup!)
+                    let engBrake = (1.0 - s.throttleApplied) * (0.0026 * s.rpm)
                     let netTorque = engTorque - engBrake
                     driveForceRear = (netTorque * totalRatio * drivetrainEfficiency / wheelRadius) * s.clutch
                 }
@@ -391,12 +397,13 @@ public enum Lotus33Physics {
         let fzReqFront = fzBrakeFront
         let fzReqRear = driveForceRear + fzBrakeRear
 
-        // Tyre lateral forces MUST fade smoothly to zero when stationary (never move/rotate a parked car when turning the wheel!)
+        // Tyre lateral forces MUST fade smoothly to zero at standstill & low crawl speeds
+        // so turning the wheel while parked or after stalling NEVER spins the car on the spot!
         let groundSpeed = hypot(s.vx, s.vz)
-        let lateralSpeedScale = groundSpeed < 0.15 ? 0.0 : min(1.0, (groundSpeed - 0.15) / 1.85)
+        let lateralSpeedScale = groundSpeed < 0.45 ? 0.0 : min(1.0, (groundSpeed - 0.45) / 3.55)
 
         // Slip angles (regularized at very low speed)
-        let vAbs = max(abs(s.vz), 2.5)
+        let vAbs = max(abs(s.vz), 3.0)
         let alphaFront = atan2(s.vx + s.yawRate * frontCG, vAbs) - s.steerWheelAngle * (s.vz >= -0.5 ? 1.0 : -1.0)
         let alphaRear = atan2(s.vx - s.yawRate * rearCG, vAbs)
 
@@ -407,18 +414,19 @@ public enum Lotus33Physics {
         let maxRearLat = fzRear * muRearLat
 
         // Combine longitudinal demand with remaining lateral capacity (friction ellipse)
+        // Floor remaining lateral grip smoothly so hard straight-line braking stays composed & controllable
         let fzFrontAct = max(-maxFrontLong, min(maxFrontLong, fzReqFront))
         let frontRemain = sqrt(max(0.0, 1.0 - pow(fzFrontAct / max(maxFrontLong, 1.0), 2)))
-        var fxFront = -biasPlyLateral(alphaFront) * maxFrontLat * max(0.32, frontRemain) * lateralSpeedScale
+        var fxFront = -biasPlyLateral(alphaFront) * maxFrontLat * max(0.50, frontRemain) * lateralSpeedScale
 
         let fzRearAct = max(-maxRearLong, min(maxRearLong, fzReqRear))
         let rearRemain = sqrt(max(0.0, 1.0 - pow(fzRearAct / max(maxRearLong, 1.0), 2)))
-        // Power-oversteer: heavy throttle near rear grip limit gently unloads lateral grip
-        let powerOversteer = (s.throttleApplied > 0.72 && fzReqRear > maxRearLong * 0.78) ? 0.84 : 1.0
-        var fxRear = -biasPlyLateral(alphaRear) * maxRearLat * max(0.28, rearRemain) * powerOversteer * lateralSpeedScale
+        // Power-oversteer: heavy throttle near rear grip limit gently unloads lateral grip (never during braking!)
+        let powerOversteer = (s.throttleApplied > 0.72 && fzReqRear > maxRearLong * 0.78) ? 0.85 : 1.0
+        var fxRear = -biasPlyLateral(alphaRear) * maxRearLat * max(0.55, rearRemain) * powerOversteer * lateralSpeedScale
 
-        // Smooth standstill clamp (no creep, no phantom steering yaw while parked)
-        if groundSpeed < 0.25 && abs(fzReqRear) < 80.0 && s.throttleApplied < 0.05 {
+        // Solid standstill / stalled-car hold: zero creep and zero pivot-on-the-spot steering
+        if (!s.engineRunning && groundSpeed < 0.85) || (groundSpeed < 0.35 && abs(fzReqRear) < 120.0 && s.throttleApplied < 0.05) {
             s.vx = 0; s.vz = 0; s.yawRate = 0
             fxFront = 0; fxRear = 0
         } else if abs(s.vz) < 1.2 && s.throttleApplied < 0.05 && s.brakeApplied > 0.05 {
@@ -431,7 +439,7 @@ public enum Lotus33Physics {
         // CAS gentle yaw stability assist (helps digital keyboard keep clean drift lines without snap-spins)
         var extraYawDamp = 0.0
         if groundSpeed > 3.0 {
-            let dampCoeff = input.casEnabled ? 1150.0 : 280.0
+            let dampCoeff = input.casEnabled ? 1150.0 : 320.0
             extraYawDamp = -s.yawRate * dampCoeff
         }
 
@@ -468,6 +476,13 @@ public enum Lotus33Physics {
         s.yawRate += angAccel * dt
         // Tiny aerodynamic/mechanical yaw damping for numerical stability
         s.yawRate *= exp(-0.18 * dt)
+        // Kinematic ceiling at walking speeds so stalling/crawling can never pivot the car on the spot
+        if abs(s.vz) < 3.0 {
+            let maxKinYaw = abs(s.vz) / wheelbase * abs(tan(s.steerWheelAngle)) + 0.02
+            if abs(s.yawRate) > maxKinYaw {
+                s.yawRate = s.yawRate >= 0 ? maxKinYaw : -maxKinYaw
+            }
+        }
         s.yaw += s.yawRate * dt
         while s.yaw >= 2 * .pi { s.yaw -= 2 * .pi }
         while s.yaw < 0 { s.yaw += 2 * .pi }

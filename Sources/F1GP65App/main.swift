@@ -206,27 +206,57 @@ final class StripBarView: NSView {
     private let stripPic = StripPicture()
     override var isFlipped: Bool { true }
 
+    /// Always keep the F-key strip strictly 1024:64 (16:1) centred horizontally so text NEVER stretches in Full Screen.
+    func stripDrawRect() -> CGRect {
+        let h = max(1, bounds.height)
+        let idealW = h * (1024.0 / 64.0)
+        if idealW <= bounds.width {
+            return CGRect(x: (bounds.width - idealW) * 0.5, y: 0, width: idealW, height: h)
+        } else {
+            let w = max(1, bounds.width)
+            let fitH = w * (64.0 / 1024.0)
+            return CGRect(x: 0, y: (h - fitH) * 0.5, width: w, height: fitH)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let app, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.setFillColor(.black)
         ctx.fill(bounds)
-        let stripW = max(1, Int((bounds.width * (window?.backingScaleFactor ?? 1)).rounded()))
+        let rect = stripDrawRect()
+        let stripW = max(1, Int((rect.width * (window?.backingScaleFactor ?? 1)).rounded()))
         if let sCG = stripPic.image(app.currentStripLook(), width: stripW) {
             ctx.saveGState()
-            ctx.translateBy(x: 0, y: bounds.maxY + bounds.minY)
+            ctx.translateBy(x: 0, y: rect.maxY + rect.minY)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(sCG, in: bounds)
+            ctx.draw(sCG, in: rect)
             ctx.restoreGState()
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let xn = Float(p.x / max(1, bounds.width))
-        let yn = Float(p.y / max(1, bounds.height))
+        let rect = stripDrawRect()
+        guard rect.contains(p) else { return }
+        let xn = Float((p.x - rect.minX) / max(1, rect.width))
+        let yn = Float((p.y - rect.minY) / max(1, rect.height))
         if let idx = StripLayout.buttonAt(xn, yn) {
             app?.pressFunctionKey(idx + 1)
         }
+    }
+}
+
+final class RootContainerView: NSView {
+    var mtkView: NSView?
+    var stripView: NSView?
+
+    override func layout() {
+        super.layout()
+        guard let mtkView, let stripView else { return }
+        // Proportional strip height (never taller than 68 pt or stretched beyond 16:1 width)
+        let stripH = round(min(68.0, max(40.0, min(bounds.height * (64.0 / 832.0), bounds.width * (64.0 / 1024.0)))))
+        stripView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: stripH)
+        mtkView.frame = NSRect(x: 0, y: stripH, width: bounds.width, height: max(1, bounds.height - stripH))
     }
 }
 
@@ -299,9 +329,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         window.minSize = NSSize(width: 640, height: 520)
         window.contentAspectRatio = NSSize(width: 1024, height: 832)
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        let container = RootContainerView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         container.autoresizingMask = [.width, .height]
-        let stripH = round(h * (64.0 / 832.0))
+        let stripH = round(min(68.0, h * (64.0 / 832.0)))
 
         mtkView = MetalGameView(frame: NSRect(x: 0, y: stripH, width: w, height: h - stripH), device: mr.device)
         mtkView.app = self
@@ -310,14 +340,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         mtkView.preferredFramesPerSecond = 60
         mtkView.enableSetNeedsDisplay = false
         mtkView.isPaused = false
-        mtkView.autoresizingMask = [.width, .height, .minYMargin]
 
         stripView = StripBarView(frame: NSRect(x: 0, y: 0, width: w, height: stripH))
         stripView.app = self
-        stripView.autoresizingMask = [.width, .maxYMargin]
 
+        container.mtkView = mtkView
+        container.stripView = stripView
         container.addSubview(mtkView)
         container.addSubview(stripView)
+        container.layout()
         window.contentView = container
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(mtkView)

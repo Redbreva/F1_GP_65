@@ -143,4 +143,71 @@ final class PhysicsTests: XCTestCase {
         XCTAssertLessThan(dYawDeg, 14.0, "Brief key tap at 100 mph must not snap into grandstand")
         XCTAssertLessThan(abs(s.yawRate), 0.25, "Car must settle smoothly after key release")
     }
+
+    func testHardBrakingFrom130MPHOnControllerStaysStraight() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = true; s.gear = 6; s.vz = 58.1; s.rpm = 9200 // 130 mph
+        let startYaw = s.yaw
+        var inp = DriverInput()
+        inp.digitalSteer = false
+        inp.casEnabled = false // DualSense mode!
+        inp.throttle = 0.0
+        inp.brake = 1.0
+        inp.steer = 0.06 // realistic slight thumbstick drift off dead-centre
+        var rng: UInt32 = 99
+        for _ in 0..<(120 * 2) {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+            // Keep on flat tarmac straight
+            s.x = track.points[0].x; s.z = track.points[0].z; s.latOffset = 0; s.trackSlope = 0
+            s.onGrassLeft = false; s.onGrassRight = false; s.fenceCrashTimer = 0
+        }
+        var dYaw = s.yaw - startYaw
+        while dYaw > .pi { dYaw -= 2 * .pi }
+        while dYaw < -.pi { dYaw += 2 * .pi }
+        let dYawDeg = abs(dYaw * 180.0 / .pi)
+        print(String(format: "130 mph hard brake (DualSense, 2s) -> speed=%.1f mph, |dYaw|=%.2f deg, |yawRate|=%.3f", s.speedMPH, dYawDeg, abs(s.yawRate)))
+        XCTAssertLessThan(s.speedMPH, 90.0, "Brakes must slow car strongly")
+        XCTAssertLessThan(dYawDeg, 6.0, "Straight-line hard braking must not spin out on controller")
+        XCTAssertLessThan(abs(s.yawRate), 0.15, "No residual spin after braking")
+    }
+
+    func testStalledInGearSteeringDoesNotSpinCarOnSpot() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = false // Stalled!
+        s.gear = 2              // Left in 1st gear!
+        s.vz = 0.55             // Tiny forward creep at moment of stall
+        let startYaw = s.yaw
+        var inp = DriverInput()
+        inp.digitalSteer = false
+        inp.steer = 1.0
+        var rng: UInt32 = 3
+        for _ in 0..<(120 * 2) {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        var dYaw = s.yaw - startYaw
+        while dYaw > .pi { dYaw -= 2 * .pi }
+        while dYaw < -.pi { dYaw += 2 * .pi }
+        let dYawDeg = abs(dYaw * 180.0 / .pi)
+        XCTAssertEqual(s.gear, 2, "Stall must keep current gear selected")
+        XCTAssertLessThan(dYawDeg, 1.0, "Stalled car must not spin on the spot when steering")
+    }
+
+    func testCrashResetsGearToNeutral() {
+        let track = TrackData.load(.silverstone)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.gear = 4 // 3rd gear
+        s.engineRunning = true
+        s.fenceCrashTimer = 0.05
+        var rng: UInt32 = 5
+        for _ in 0..<12 {
+            Lotus33Physics.step(&s, input: DriverInput(), setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        XCTAssertEqual(s.fenceCrashTimer, 0.0)
+        XCTAssertEqual(s.gear, 1, "Recovering from a crash must reset gear to Neutral")
+    }
 }
