@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>F1 GP 65 — Historic Grand Prix Simulator (Web)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <main class="viewport" id="viewport">
+      <canvas id="gl-canvas" aria-label="F1 GP 65 3D race view"></canvas>
+      <canvas id="hud-canvas" aria-hidden="true"></canvas>
+
+      <!-- TITLE OVERLAY -->
+      <section class="overlay" id="screen-title" aria-label="Title screen">
+        <div class="title-header">
+          <h1>F1 GP 65</h1>
+          <p>1965 HISTORIC GRAND PRIX · WEBGL 2</p>
+        </div>
+        <div class="title-card interactive">
+          <div class="tagline">FOUR CLASSIC BRITISH CIRCUITS · 1.5-LITRE V8 ERA</div>
+          <div class="btn-row">
+            <button type="button" class="cta-btn" id="btn-title-start">TO THE PITS</button>
+            <button type="button" class="cta-btn secondary" id="btn-title-tracks">SELECT CIRCUIT</button>
+            <button type="button" class="cta-btn secondary" id="btn-title-demo">DEMO RUN</button>
+          </div>
+          <div class="controls-help">
+            Keys: ←/→ or A/D Steer · ↑/W Gas · ↓/S Brake · Hold T/Y Starter · Q / Tab(E) Gears &nbsp;|&nbsp; Pad: L2/R2 Brake/Gas · △/Y Starter · R1/○ Up · L1/□ Down
+          </div>
+        </div>
+      </section>
+
+      <!-- TRACK SELECTION (2x2) -->
+      <section class="overlay" id="screen-tracks" hidden aria-label="Select circuit">
+        <div class="screen-pill">
+          <h2>SELECT CIRCUIT</h2>
+          <div class="sub">FOUR CLEAN-ROOM HISTORIC BRITISH CIRCUITS</div>
+        </div>
+        <div class="tracks-grid interactive" id="tracks-grid"></div>
+        <div class="interactive" style="display:flex;flex-direction:column;gap:0.45rem;align-items:center;">
+          <div class="btn-row">
+            <button type="button" class="cta-btn" id="btn-tracks-go">ENTER PITS</button>
+            <button type="button" class="cta-btn secondary" id="btn-tracks-back">BACK</button>
+          </div>
+          <div class="attribution-note">
+            Track geometry © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors (ODbL)</a> · Source code MIT License
+          </div>
+        </div>
+      </section>
+
+      <!-- THE PITS (3-SLIDER SETUP) -->
+      <section class="overlay" id="screen-pits" hidden aria-label="The Pits setup">
+        <div class="screen-pill">
+          <h2 id="pits-title">THE PITS — SILVERSTONE 65</h2>
+          <div class="sub">CAR SETUP · NO WINGS · SAVED PER TRACK</div>
+        </div>
+        <div class="pits-panel interactive">
+          <div class="slider-card selected" data-slider="0">
+            <div class="slider-top">
+              <span class="sl-name">1. FINAL DRIVE</span>
+              <span class="sl-val" id="sl-val-0">27/40 (MEDIUM · ~160 MPH)</span>
+            </div>
+            <input type="range" id="sl-0" min="1" max="40" value="27" aria-label="Final drive">
+            <div class="slider-hint">LEFT: quicker out of bends &nbsp;|&nbsp; RIGHT: higher top speed</div>
+          </div>
+          <div class="slider-card" data-slider="1">
+            <div class="slider-top">
+              <span class="sl-name">2. BRAKE BIAS</span>
+              <span class="sl-val" id="sl-val-1">25/40 (62% F / 38% R)</span>
+            </div>
+            <input type="range" id="sl-1" min="1" max="40" value="25" aria-label="Brake bias">
+            <div class="slider-hint">LEFT: sharper turn-in brake &nbsp;|&nbsp; RIGHT: steadier straight braking</div>
+          </div>
+          <div class="slider-card" data-slider="2">
+            <div class="slider-top">
+              <span class="sl-name">3. ANTI-ROLL BALANCE</span>
+              <span class="sl-val" id="sl-val-2">19/40 (BALANCED)</span>
+            </div>
+            <input type="range" id="sl-2" min="1" max="40" value="19" aria-label="Anti-roll balance">
+            <div class="slider-hint">LEFT: agile, looser drift &nbsp;|&nbsp; RIGHT: planted rear, mild understeer</div>
+          </div>
+          <div class="mode-pills" role="group" aria-label="Race class">
+            <button type="button" class="mode-pill" data-class="0">NOVICE · 3 LAPS</button>
+            <button type="button" class="mode-pill active" data-class="1">AMATEUR · 5 LAPS</button>
+            <button type="button" class="mode-pill" data-class="2">PRO · 8 LAPS</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="cta-btn" id="btn-pits-practice">PRACTICE</button>
+            <button type="button" class="cta-btn" id="btn-pits-qual">QUALIFY (3:00)</button>
+            <button type="button" class="cta-btn" id="btn-pits-race">RACE</button>
+            <button type="button" class="cta-btn secondary" id="btn-pits-reset">R · RECOMMENDED</button>
+            <button type="button" class="cta-btn secondary" id="btn-pits-tracks">CIRCUITS</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- STARTING GRID -->
+      <section class="overlay" id="screen-grid" hidden aria-label="Starting grid">
+        <div class="screen-pill">
+          <h2 id="grid-title">STARTING GRID — SILVERSTONE 65</h2>
+          <div class="sub" id="grid-sub">AMATEUR · 5-LAP GRAND PRIX</div>
+        </div>
+        <div class="standings-wrap interactive" id="grid-rows"></div>
+        <div class="btn-row interactive">
+          <button type="button" class="cta-btn" id="btn-grid-go">LIGHTS OUT · START RACE</button>
+          <button type="button" class="cta-btn secondary" id="btn-grid-pits">BACK TO PITS</button>
+        </div>
+      </section>
+
+      <!-- RESULTS -->
+      <section class="overlay" id="screen-results" hidden aria-label="Race results">
+        <div class="screen-pill">
+          <h2 id="results-title">FINAL CLASSIFICATION</h2>
+          <div class="sub" id="results-sub">SILVERSTONE 65</div>
+        </div>
+        <div class="standings-wrap interactive" id="results-rows"></div>
+        <div class="btn-row interactive">
+          <button type="button" class="cta-btn" id="btn-res-pits">RETURN TO PITS</button>
+          <button type="button" class="cta-btn secondary" id="btn-res-tracks">CIRCUITS</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- BRG & Brushed-Brass 13-Button Glanceable Shortcut Bar -->
+    <nav class="shortcut-bar" id="shortcut-bar" aria-label="Game shortcuts"></nav>
+  </div>
+
+  <script src="tracks/tracks-data.js"></script>
+  <script src="physics.js"></script>
+  <script src="renderer.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
