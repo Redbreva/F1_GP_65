@@ -1261,7 +1261,7 @@ struct Track3DMeshes {
                 case .lift:     col = SIMD4(0.96, 0.74, 0.14, 0.68)
                 case .brake:    col = SIMD4(0.95, 0.18, 0.16, 0.78)
                 }
-                let hwLine: Float = 0.46
+                let hwLine: Float = 0.092 // ~20% of previous 0.46 m half-width (sleek 18 cm guiding ribbon)
                 // Winding ensures +Y normal facing sky
                 lb.quad(a - rn * hwLine, b - rn * hwLine, b + rn * hwLine, a + rn * hwLine, col: col, mat: MatID.racingLine)
                 if p0.brakeMarker {
