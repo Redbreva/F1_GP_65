@@ -28,6 +28,7 @@ struct DrawUniforms {
     var model: simd_float4x4
     var tint: SIMD4<Float>
     var params: SIMD4<Float>
+    var stripeColor: SIMD4<Float> = .zero
 }
 
 enum CameraMode: Int, CaseIterable {
@@ -270,7 +271,8 @@ final class MetalRenderer {
             var u = DrawUniforms(
                 model: bodyM,
                 tint: SIMD4(Float(bRGB.0) / 255, Float(bRGB.1) / 255, Float(bRGB.2) / 255, 1),
-                params: SIMD4(0, 0, 0, 0)
+                params: SIMD4(0, 0, 0, 0),
+                stripeColor: SIMD4(Float(sRGB.0) / 255, Float(sRGB.1) / 255, Float(sRGB.2) / 255, 1)
             )
             func emit(_ mesh: GPUMesh, _ uniforms: inout DrawUniforms) {
                 enc.setVertexBuffer(mesh.buffer, offset: 0, index: 0)
@@ -279,9 +281,8 @@ final class MetalRenderer {
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertexCount)
             }
             emit(carMeshes.bodyPaint, &u)
-            u.tint = SIMD4(Float(sRGB.0) / 255, Float(sRGB.1) / 255, Float(sRGB.2) / 255, 1)
-            emit(carMeshes.stripe, &u)
             u.tint = .zero
+            u.stripeColor = .zero
             emit(carMeshes.bodyDetails, &u)
             if !hideDriver { emit(carMeshes.driver, &u) }
 

@@ -322,55 +322,74 @@ struct Lotus33Meshes {
         let yellow = SIMD4<Float>(1.00, 0.78, 0.04, 1)  // rich warm period racing yellow (matches AppIcon)
         let white = SIMD4<Float>(0.95, 0.95, 0.91, 1)
 
-        // 1. Monocoque cigar-shaped body shell with sleek low-slung oval radiator mouth
+        // 1. Monocoque cigar-shaped body shell with sleek fuller nose & seamless rolled stadium-oval radiator mouth
         let paintB = MeshBuilder()
-        let sections: [(z: Float, rx: Float, ry: Float, yc: Float)] = [
-            (-1.82, 0.14, 0.13, 0.39),
-            (-1.58, 0.24, 0.19, 0.39),
-            (-1.18, 0.32, 0.24, 0.38),
-            (-0.68, 0.37, 0.28, 0.36),
-            (-0.18, 0.38, 0.28, 0.35),
-            ( 0.42, 0.36, 0.25, 0.33),
-            ( 0.90, 0.32, 0.215, 0.315),
-            ( 1.32, 0.275, 0.178, 0.295),
-            ( 1.68, 0.228, 0.140, 0.278),
-            ( 1.92, 0.182, 0.106, 0.268),
-            ( 2.00, 0.158, 0.088, 0.264), // crisp rolled outer oval intake lip
-            ( 1.98, 0.134, 0.066, 0.262), // lip inner edge curving into radiator mouth
-            ( 1.84, 0.128, 0.062, 0.262), // deep recessed intake throat
+        let sections: [(z: Float, rx: Float, ry: Float, yc: Float, superExp: Float)] = [
+            (-1.82, 0.140, 0.130, 0.390, 1.00),
+            (-1.58, 0.240, 0.190, 0.390, 1.00),
+            (-1.18, 0.320, 0.240, 0.380, 1.00),
+            (-0.68, 0.370, 0.280, 0.360, 1.00),
+            (-0.18, 0.380, 0.280, 0.350, 1.00),
+            ( 0.42, 0.360, 0.252, 0.335, 1.00),
+            ( 0.90, 0.325, 0.222, 0.318, 1.00),
+            ( 1.28, 0.286, 0.190, 0.300, 0.97),
+            ( 1.56, 0.255, 0.163, 0.286, 0.93),
+            ( 1.76, 0.229, 0.139, 0.276, 0.89),
+            ( 1.88, 0.209, 0.119, 0.269, 0.86),
+            ( 1.955, 0.193, 0.103, 0.266, 0.84), // smooth fuller outer nose shoulder
+            ( 1.995, 0.178, 0.090, 0.264, 0.83), // seamless rolled lip apex
+            ( 2.008, 0.164, 0.079, 0.264, 0.82), // flush rounded leading rim
+            ( 2.002, 0.150, 0.069, 0.264, 0.82), // curving smoothly into radiator mouth
+            ( 1.982, 0.141, 0.063, 0.264, 0.82), // painted inner rim bevel
+            ( 1.940, 0.136, 0.060, 0.264, 0.82), // deep recessed intake throat
         ]
-        let ringN = 32
-        var rings: [[(SIMD3<Float>, SIMD3<Float>)]] = []
+        let ringN = 48
+        var posGrid: [[SIMD3<Float>]] = []
         for (idx, s) in sections.enumerated() {
-            var r: [(SIMD3<Float>, SIMD3<Float>)] = []
-            let isInwardLip = idx >= sections.count - 2
+            var r: [SIMD3<Float>] = []
             for k in 0..<ringN {
                 let ang = Float(k) / Float(ringN) * 2 * .pi
                 let ca = cos(ang), sa = sin(ang)
-                let x = ca * s.rx
-                var y = sa * s.ry + s.yc
+                // Gentle super-ellipse flattening across the front stadium-oval radiator mouth
+                let x = copysignf(powf(abs(ca), s.superExp), ca) * s.rx
+                var y = copysignf(powf(abs(sa), s.superExp), sa) * s.ry + s.yc
                 if sa < -0.45 && idx < 9 { y = s.yc - s.ry * 0.80 + (sa + 0.45) * s.ry * 0.18 }
                 // Open cockpit recess behind z = 0.44
                 if s.z >= -0.36 && s.z <= 0.46 && sa > 0.56 { y -= 0.10 }
-                var n = simd_normalize(SIMD3<Float>(ca / max(s.rx, 0.05), sa / max(s.ry, 0.05), s.z > 1.8 ? 0.40 : (s.z < -1.6 ? -0.30 : 0.0)))
-                if isInwardLip { n = -n }
-                r.append((SIMD3(x, y, s.z), n))
+                r.append(SIMD3(x, y, s.z))
             }
-            rings.append(r)
+            posGrid.append(r)
         }
-        for i in 0..<(rings.count - 1) {
+        // Compute exact surface normals directly from the loft grid so shoulder, rolled lip & inner throat stay silky smooth!
+        var nrmGrid: [[SIMD3<Float>]] = []
+        for i in 0..<posGrid.count {
+            var nr: [SIMD3<Float>] = []
+            let ip = max(0, i - 1), inx = min(posGrid.count - 1, i + 1)
+            for k in 0..<ringN {
+                let kp = (k - 1 + ringN) % ringN
+                let kn = (k + 1) % ringN
+                let dU = posGrid[i][kn] - posGrid[i][kp]   // circumferential tangent (CCW looking from +Z? check sign!)
+                let dV = posGrid[inx][k] - posGrid[ip][k]  // longitudinal tangent (+Z along outer skin, -Z inside throat)
+                let raw = simd_cross(dU, dV)
+                let len = simd_length(raw)
+                nr.append(len > 1e-6 ? raw / len : SIMD3(0, 1, 0))
+            }
+            nrmGrid.append(nr)
+        }
+        for i in 0..<(posGrid.count - 1) {
             for k in 0..<ringN {
                 let kn = (k + 1) % ringN
-                let a = rings[i][k], b = rings[i][kn], c = rings[i + 1][kn], d = rings[i + 1][k]
-                paintB.tri(a.0, c.0, b.0, n0: a.1, n1: c.1, n2: b.1, col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
-                paintB.tri(a.0, d.0, c.0, n0: a.1, n1: d.1, n2: c.1, col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+                let aP = posGrid[i][k], bP = posGrid[i][kn], cP = posGrid[i + 1][kn], dP = posGrid[i + 1][k]
+                let aN = nrmGrid[i][k], bN = nrmGrid[i][kn], cN = nrmGrid[i + 1][kn], dN = nrmGrid[i + 1][k]
+                paintB.tri(aP, cP, bP, n0: aN, n1: cN, n2: bN, col: brg, mat: MatID.carPaint, metallic: 0.12, roughness: 0.17)
+                paintB.tri(aP, dP, cP, n0: aN, n1: dN, n2: cN, col: brg, mat: MatID.carPaint, metallic: 0.12, roughness: 0.17)
             }
         }
-        // Tail cap (nose is now a real recessed hollow oval intake — NOT a green plug!)
+        // Tail cap
         let tailC = SIMD3<Float>(0, 0.39, -1.84)
         for k in 0..<ringN {
             let kn = (k + 1) % ringN
-            paintB.tri(tailC, rings[0][k].0, rings[0][kn].0, n0: SIMD3(0,0,-1), n1: SIMD3(0,0,-1), n2: SIMD3(0,0,-1), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+            paintB.tri(tailC, posGrid[0][k], posGrid[0][kn], n0: SIMD3(0,0,-1), n1: SIMD3(0,0,-1), n2: SIMD3(0,0,-1), col: brg, mat: MatID.carPaint, metallic: 0.12, roughness: 0.17)
         }
 
         // 1b. Sleek contoured monocoque cockpit side coaming lips & scuttle cowl
@@ -437,121 +456,16 @@ struct Lotus33Meshes {
             )
         }
 
-        // 2. Authentic flared period racing stripe matching AppIcon.png:
-        //    - Rear engine deck stripe
-        //    - Parallel-sided centre nose stripe sweeping straight down the top of the nose,
-        //      then smoothly bell-flaring in a single continuous curve around a thick rolled oval yellow collar!
-        //    - White number roundel stays cleanly flush on the nose behind the flare.
+        // 2. Stripe & rounded noseband cap are now rendered seamlessly per-pixel inside `pbr_frag` on `bodyPaint`!
+        //    (Zero floating overlay mesh, zero torus seam, anti-aliased real-car fillet curve.)
         let stripeB = MeshBuilder()
-        func addStripe(_ pts: [(Float, Float, Float)]) {
-            for i in 0..<(pts.count - 1) {
-                let (z0, hw0, y0) = pts[i], (z1, hw1, y1) = pts[i + 1]
-                stripeB.quad(
-                    SIMD3(-hw0, y0, z0), SIMD3(-hw1, y1, z1),
-                    SIMD3(hw1, y1, z1), SIMD3(hw0, y0, z0),
-                    col: yellow, mat: MatID.carPaint, metallic: 0.03, roughness: 0.16
-                )
-            }
-        }
-        addStripe([(-1.60, 0.070, 0.592), (-1.18, 0.078, 0.628), (-0.68, 0.080, 0.648), (-0.40, 0.076, 0.640)])
-
-        // Sample the outward-facing nose shell continuously by world z (rings 5..10 only — NEVER the inward lip!).
-        func sampleNoseRing(z: Float, angOffset: Float) -> (SIMD3<Float>, SIMD3<Float>) {
-            // Find enclosing section pair within 5...10
-            var rIdx = 5
-            while rIdx < 9 && z > sections[rIdx + 1].z { rIdx += 1 }
-            let z0 = sections[rIdx].z, z1 = sections[rIdx + 1].z
-            let vt = max(0, min(1, (z - z0) / max(0.0001, z1 - z0)))
-
-            let rawAng = (.pi * 0.5 + angOffset).truncatingRemainder(dividingBy: 2.0 * .pi)
-            let normAng = rawAng < 0 ? rawAng + 2.0 * .pi : rawAng
-            let fIdx = normAng / (2.0 * .pi) * Float(ringN)
-            let k0 = Int(floor(fIdx)) % ringN
-            let k1 = (k0 + 1) % ringN
-            let t = fIdx - floor(fIdx)
-
-            let pA = rings[rIdx][k0].0 + (rings[rIdx][k1].0 - rings[rIdx][k0].0) * t
-            let pB = rings[rIdx + 1][k0].0 + (rings[rIdx + 1][k1].0 - rings[rIdx + 1][k0].0) * t
-            let nA = simd_normalize(rings[rIdx][k0].1 + (rings[rIdx][k1].1 - rings[rIdx][k0].1) * t)
-            let nB = simd_normalize(rings[rIdx + 1][k0].1 + (rings[rIdx + 1][k1].1 - rings[rIdx + 1][k0].1) * t)
-            let pos = pA + (pB - pA) * vt
-            let nrm = simd_normalize(nA + (nB - nA) * vt)
-            return (pos + nrm * 0.007, nrm)
-        }
-        func noseRX(z: Float) -> Float {
-            var rIdx = 5
-            while rIdx < 9 && z > sections[rIdx + 1].z { rIdx += 1 }
-            let z0 = sections[rIdx].z, z1 = sections[rIdx + 1].z
-            let vt = max(0, min(1, (z - z0) / max(0.0001, z1 - z0)))
-            return sections[rIdx].rx + (sections[rIdx + 1].rx - sections[rIdx].rx) * vt
-        }
-        // Single continuous smooth half-angle function matching AppIcon.png:
-        // straight parallel centre band (hw = 0.078 m) from z = 0.90 to z = 1.62,
-        // then one smooth concave bell flare (t^2.3) wrapping fully around the front mouth at z = 1.995!
-        func noseStripeHalfAngle(z: Float) -> Float {
-            let baseHW: Float = 0.078
-            let baseHA = asin(min(0.95, baseHW / max(0.10, noseRX(z: z))))
-            let flareStart: Float = 1.60
-            let flareEnd: Float = 1.985
-            if z <= flareStart { return baseHA }
-            let u = max(0, min(1, (z - flareStart) / (flareEnd - flareStart)))
-            let curve = powf(u, 2.35)
-            return baseHA + (.pi - baseHA) * curve
-        }
-        let zStart: Float = 0.90
-        let zEnd: Float = 1.992
-        let zSteps = 34
-        let uSegs = 44
-        for zi in 0..<zSteps {
-            let z0 = zStart + (zEnd - zStart) * Float(zi) / Float(zSteps)
-            let z1 = zStart + (zEnd - zStart) * Float(zi + 1) / Float(zSteps)
-            let ha0 = noseStripeHalfAngle(z: z0)
-            let ha1 = noseStripeHalfAngle(z: z1)
-            for s in 0..<uSegs {
-                let u0 = -1.0 + 2.0 * Float(s) / Float(uSegs)
-                let u1 = -1.0 + 2.0 * Float(s + 1) / Float(uSegs)
-                let q00 = sampleNoseRing(z: z0, angOffset: u0 * ha0)
-                let q01 = sampleNoseRing(z: z0, angOffset: u1 * ha0)
-                let q10 = sampleNoseRing(z: z1, angOffset: u0 * ha1)
-                let q11 = sampleNoseRing(z: z1, angOffset: u1 * ha1)
-                stripeB.tri(q00.0, q11.0, q01.0, n0: q00.1, n1: q11.1, n2: q01.1, col: yellow, mat: MatID.carPaint, metallic: 0.03, roughness: 0.16)
-                stripeB.tri(q00.0, q10.0, q11.0, n0: q00.1, n1: q10.1, n2: q11.1, col: yellow, mat: MatID.carPaint, metallic: 0.03, roughness: 0.16)
-            }
-        }
-        // Smooth thick rolled yellow oval intake collar framing the radiator mouth cleanly (pure outward normals, zero seam!)
-        let lipMajSegs = 48, lipMinSegs = 14
-        let lipRX: Float = 0.149, lipRY: Float = 0.079, lipYC: Float = 0.264, lipZ: Float = 1.988, lipTube: Float = 0.022
-        for j in 0..<lipMajSegs {
-            let a0 = Float(j) / Float(lipMajSegs) * 2 * .pi
-            let a1 = Float(j + 1) / Float(lipMajSegs) * 2 * .pi
-            for m in 0..<lipMinSegs {
-                let b0 = Float(m) / Float(lipMinSegs) * 2 * .pi
-                let b1 = Float(m + 1) / Float(lipMinSegs) * 2 * .pi
-                func lipPt(_ a: Float, _ b: Float) -> (SIMD3<Float>, SIMD3<Float>) {
-                    let ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b)
-                    let px = ca * (lipRX + lipTube * cb)
-                    let py = lipYC + sa * (lipRY + lipTube * cb)
-                    let pz = lipZ + lipTube * sb * 1.15
-                    let n = simd_normalize(SIMD3<Float>(ca * cb, sa * cb, sb))
-                    return (SIMD3(px, py, pz), n)
-                }
-                let q0 = lipPt(a0, b0), q1 = lipPt(a1, b0), q2 = lipPt(a1, b1), q3 = lipPt(a0, b1)
-                stripeB.tri(q0.0, q2.0, q1.0, n0: q0.1, n1: q2.1, n2: q1.1, col: yellow, mat: MatID.carPaint, metallic: 0.03, roughness: 0.16)
-                stripeB.tri(q0.0, q3.0, q2.0, n0: q0.1, n1: q3.1, n2: q2.1, col: yellow, mat: MatID.carPaint, metallic: 0.03, roughness: 0.16)
-            }
-        }
-        // Bridge strip across the sealed forward cowl deck right behind z = 0.90 (matches hw = 0.078 seamlessly!)
-        addStripe([
-            (0.49, 0.076, 0.585),
-            (0.72, 0.078, 0.558),
-            (0.92, 0.079, 0.533),
-        ])
+        stripeB.tri(SIMD3(0,0,0), SIMD3(0,0,0), SIMD3(0,0,0), col: yellow, mat: MatID.carPaint)
 
         // 3. Mechanical details (wishbones, exhausts, V8 cam covers, 8 brass trumpets, roll hoop, mirrors, radiator, roundel)
         let detB = MeshBuilder()
-        // Recessed dark flat radiator core inside the hollow oval yellow intake collar
-        let throatCol = SIMD4<Float>(0.012, 0.014, 0.016, 1)
-        detB.ellipsoid(center: SIMD3(0, 0.264, 1.968), radii: SIMD3(0.142, 0.072, 0.018), stacks: 6, slices: 24, col: throatCol, mat: MatID.tyre, roughness: 0.96)
+        // Deep matte black flat radiator core seated cleanly behind the smooth rolled inner mouth rim
+        let throatCol = SIMD4<Float>(0.010, 0.012, 0.014, 1)
+        detB.ellipsoid(center: SIMD3(0, 0.264, 1.946), radii: SIMD3(0.146, 0.068, 0.014), stacks: 6, slices: 28, col: throatCol, mat: MatID.tyre, roughness: 0.96)
         detB.ellipsoid(center: SIMD3(0, 0.262, 1.90), radii: SIMD3(0.142, 0.068, 0.030), stacks: 6, slices: 16, col: dark, mat: MatID.metal, metallic: 0.25, roughness: 0.85)
         // Dark cockpit interior floor & brushed-alloy inner monocoque side walls
         detB.box(center: SIMD3(0, 0.36, 0.10), half: SIMD3(0.24, 0.08, 0.36), col: dark, mat: MatID.tyre, roughness: 0.9)
@@ -563,8 +477,48 @@ struct Lotus33Meshes {
                 detB.ellipsoid(center: SIMD3(side * 0.255, 0.558, rz), radii: SIMD3(0.005, 0.005, 0.005), stacks: 4, slices: 6, col: chrome, mat: MatID.metal, metallic: 0.96, roughness: 0.15)
             }
         }
-        // Number roundel seated cleanly flush on nose slope (just behind the yellow tip like the #6 / #2 reference cars)
-        detB.ellipsoid(center: SIMD3(0, 0.448, 1.50), radii: SIMD3(0.135, 0.015, 0.175), stacks: 6, slices: 20, col: white, mat: MatID.carPaint, roughness: 0.28)
+        // Number roundel seated smoothly & flush along the curved nose slope (conformal oval patch, zero flat-disc edge!)
+        let rndSegs = 28, rndRings = 3
+        let rndCZ: Float = 1.46, rndRX: Float = 0.118, rndRZ: Float = 0.148
+        func sampleNoseTop(_ x: Float, _ z: Float) -> (SIMD3<Float>, SIMD3<Float>) {
+            var rIdx = 5
+            while rIdx < 10 && z > sections[rIdx + 1].z { rIdx += 1 }
+            let s0 = sections[rIdx], s1 = sections[rIdx + 1]
+            let vt = max(0, min(1, (z - s0.z) / max(0.0001, s1.z - s0.z)))
+            let rx = s0.rx + (s1.rx - s0.rx) * vt
+            let ry = s0.ry + (s1.ry - s0.ry) * vt
+            let yc = s0.yc + (s1.yc - s0.yc) * vt
+            let se = s0.superExp + (s1.superExp - s0.superExp) * vt
+            let u = max(-0.92, min(0.92, x / max(0.05, rx)))
+            let ang = acos(u)
+            let ca = cos(ang), sa = sin(ang)
+            let px = copysignf(powf(abs(ca), se), ca) * rx
+            let py = copysignf(powf(abs(sa), se), sa) * ry + yc
+            let dz: Float = 0.04
+            let sA = sections[min(10, rIdx + 1)], sB = sections[max(5, rIdx - 1)]
+            let slope = ((sA.yc + sA.ry) - (sB.yc + sB.ry)) / max(dz, sA.z - sB.z)
+            let nrm = simd_normalize(SIMD3<Float>(ca / max(rx, 0.05), sa / max(ry, 0.05), -slope * 0.85))
+            return (SIMD3(px, py, z) + nrm * 0.004, nrm)
+        }
+        let rndC = sampleNoseTop(0, rndCZ)
+        for ri in 0..<rndRings {
+            let f0 = Float(ri) / Float(rndRings)
+            let f1 = Float(ri + 1) / Float(rndRings)
+            for si in 0..<rndSegs {
+                let a0 = Float(si) / Float(rndSegs) * 2 * .pi
+                let a1 = Float(si + 1) / Float(rndSegs) * 2 * .pi
+                let p10 = sampleNoseTop(cos(a0) * rndRX * f1, rndCZ + sin(a0) * rndRZ * f1)
+                let p11 = sampleNoseTop(cos(a1) * rndRX * f1, rndCZ + sin(a1) * rndRZ * f1)
+                if ri == 0 {
+                    detB.tri(rndC.0, p11.0, p10.0, n0: rndC.1, n1: p11.1, n2: p10.1, col: white, mat: MatID.carPaint, roughness: 0.24)
+                } else {
+                    let p00 = sampleNoseTop(cos(a0) * rndRX * f0, rndCZ + sin(a0) * rndRZ * f0)
+                    let p01 = sampleNoseTop(cos(a1) * rndRX * f0, rndCZ + sin(a1) * rndRZ * f0)
+                    detB.tri(p00.0, p11.0, p10.0, n0: p00.1, n1: p11.1, n2: p10.1, col: white, mat: MatID.carPaint, roughness: 0.24)
+                    detB.tri(p00.0, p01.0, p11.0, n0: p00.1, n1: p01.1, n2: p11.1, col: white, mat: MatID.carPaint, roughness: 0.24)
+                }
+            }
+        }
         // Exposed front & rear tubular chrome double wishbones
         for side in [Float(-1), Float(1)] {
             // Front

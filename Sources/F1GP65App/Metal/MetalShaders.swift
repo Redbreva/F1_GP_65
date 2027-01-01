@@ -36,8 +36,9 @@ struct FrameUniforms {
 
 struct DrawUniforms {
     float4x4 model;
-    float4   tint;       // rgb multiplier (a=1 => override car body paint, a=0 => keep vertex color)
-    float4   params;     // x = stripe override flag, y = metallic boost, z = roughness override (<=0 keep), w = emissive
+    float4   tint;        // rgb multiplier (a=1 => override car body paint, a=0 => keep vertex color)
+    float4   params;      // x = stripe override flag, y = metallic boost, z = roughness override (<=0 keep), w = emissive
+    float4   stripeColor; // rgb = racing stripe/noseband enamel, a>0.5 => analytic per-pixel livery mask on bodyPaint
 };
 
 // MARK: - Procedural noise helpers
@@ -161,6 +162,7 @@ struct PBROut {
     float4 pos [[position]];
     float3 worldPos;
     float3 worldNormal;
+    float3 localPos;
     float4 color;
     float2 uv;
     float  metallic;
@@ -182,6 +184,7 @@ vertex PBROut pbr_vert(
     o.pos = f.viewProj * wp;
     o.worldPos = wp.xyz;
     o.worldNormal = wn;
+    o.localPos = v.position.xyz;
     o.color = (d.tint.a > 0.5 && v.normal.w > 2.5 && v.normal.w < 3.5)
         ? float4(d.tint.rgb, v.color.a)
         : v.color;
@@ -276,8 +279,32 @@ fragment float4 pbr_frag(
         rough = clamp(0.88 + 0.08 * (micro - 0.5), 0.78, 0.98);
     } else if (mat == 3) {
         // CAR PAINT: glossy 1965 automotive lacquer + clearcoat
+        // Crisp anti-aliased per-pixel racing stripe & rounded noseband cap (matches real 1965 Lotus 33 & AppIcon!)
+        if (d.stripeColor.a > 0.5) {
+            float lz = in.localPos.z;
+            float ly = in.localPos.y;
+            float ax = abs(in.localPos.x);
+            float dStripe = 1.0;
+            // Front parallel centre stripe merging via rounded fillet into vertical noseband cap
+            if (lz > 0.51) {
+                float onTop = (lz > 0.85 || ly > 0.48) ? 1.0 : 0.0;
+                float dCenter = (onTop > 0.5 && ly > 0.30) ? (ax - 0.078) : 1.0;
+                // Slightly forward-swept vertical cap (~18 cm back from rolled mouth)
+                float zBand = 1.805 + (0.27 - ly) * 0.14;
+                float dBand = zBand - lz;
+                float k = 0.095;
+                float h = clamp(0.5 + 0.5 * (dBand - dCenter) / k, 0.0, 1.0);
+                dStripe = (lz > 1.40) ? (mix(dBand, dCenter, h) - k * h * (1.0 - h)) : dCenter;
+            } else if (lz < -0.40 && lz > -1.62 && ly > 0.44) {
+                // Clean parallel rear engine deck stripe
+                dStripe = ax - 0.076;
+            }
+            float aa = max(fwidth(dStripe), 0.0022);
+            float mask = 1.0 - smoothstep(-aa, aa, dStripe);
+            albedo = mix(albedo, d.stripeColor.rgb, mask);
+        }
         clearcoat = 0.88;
-        rough = clamp(rough, 0.14, 0.28);
+        rough = clamp(rough, 0.14, 0.26);
     } else if (mat == 4) {
         // CHROME / ALLOY / BRASS
         rough = clamp(rough, 0.08, 0.26);
