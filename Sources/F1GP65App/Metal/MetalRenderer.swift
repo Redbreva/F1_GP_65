@@ -890,20 +890,20 @@ final class MetalRenderer {
             let card = CGPath(roundedRect: CGRect(x: bx, y: by, width: 470, height: 92), cornerWidth: 12, cornerHeight: 12, transform: nil)
             ctx.setFillColor(CGColor(red: 0.04, green: 0.10, blue: 0.07, alpha: 0.78)); ctx.addPath(card); ctx.fillPath()
             ctx.setStrokeColor(CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 0.88)); ctx.setLineWidth(2); ctx.addPath(card); ctx.strokePath()
-            drawString(ctx, "NO WINGS · DUNLOP BIAS-PLY · 4 PERIOD CIRCUITS", x: bx + 36, y: by + 20, size: 14, bold: false, color: cream)
+            drawString(ctx, "NO WINGS · DUNLOP BIAS-PLY · 4 HISTORIC CIRCUITS", x: bx + 28, y: by + 20, size: 14, bold: false, color: cream)
             drawString(ctx, "PRESS SPACE / RETURN / CROSS TO START", x: bx + 58, y: by + 50, size: 16, bold: true, color: gold)
 
         case .tracks:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.68))
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            drawString(ctx, "SELECT CIRCUIT", x: w * 0.5 - 135, y: 40, size: 38, bold: true, color: gold)
+            drawString(ctx, "SELECT CIRCUIT", x: w * 0.5 - 135, y: 36, size: 38, bold: true, color: gold)
             let ids = TrackID.allCases
-            let gap: CGFloat = 20
-            let cols = ids.count > 4 ? 3 : 2
+            let gap: CGFloat = 18
+            let cols = ids.count > 6 ? 4 : (ids.count > 4 ? 3 : 2)
             let rows = (ids.count + cols - 1) / cols
-            let cw: CGFloat = min(380, (w - 84 - CGFloat(cols - 1) * gap) / CGFloat(cols))
-            let ch: CGFloat = min(215, (h - 210 - CGFloat(rows - 1) * gap) / CGFloat(rows))
-            let sy: CGFloat = 116
+            let cw: CGFloat = min(340, (w - 72 - CGFloat(cols - 1) * gap) / CGFloat(cols))
+            let ch: CGFloat = min(230, (h - 196 - CGFloat(rows - 1) * gap) / CGFloat(rows))
+            let sy: CGFloat = 108
             for (i, id) in ids.enumerated() {
                 let row = i / cols
                 let col = i % cols
@@ -918,14 +918,19 @@ final class MetalRenderer {
                 ctx.addPath(cp); ctx.fillPath()
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.7))
                 ctx.setLineWidth(sel ? 3 : 1.2); ctx.addPath(cp); ctx.strokePath()
-                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 16, y: y + 18, size: 19, bold: true, color: sel ? gold : cream)
-                drawString(ctx, td.event, x: x + 16, y: y + 48, size: 12.5, bold: true, color: sage)
-                drawString(ctx, String(format: "%.2f km · %.1f m wide", td.lengthMetres / 1000, td.roadWidthMetres), x: x + 16, y: y + 72, size: 12, bold: false, color: cream)
-                drawString(ctx, td.eraNote, x: x + 16, y: y + ch - 34, size: 11, bold: false, color: cream)
-                // Outline preview
-                let sc = min(110 / CGFloat(max(1, td.maxX - td.minX)), 96 / CGFloat(max(1, td.maxZ - td.minZ)))
-                let ox = x + cw - 68 - CGFloat(td.minX + td.maxX) * 0.5 * sc
-                let oy = y + 84 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
+                let titleSz: CGFloat = cw < 305 ? 16.5 : 18.5
+                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 14, y: y + 14, size: titleSz, bold: true, color: sel ? gold : cream)
+                let cleanEvt = td.event.replacingOccurrences(of: " (Clean-Room)", with: "")
+                drawString(ctx, cleanEvt, x: x + 14, y: y + 40, size: 11.5, bold: true, color: sage)
+                let isCleanRoom = td.eraNote.contains("OSM") || td.event.contains("Clean-Room")
+                let srcBadge = isCleanRoom ? "Clean-Room OSM" : "Original Revs"
+                drawString(ctx, String(format: "%.2f km · %.1f m · %@", td.lengthMetres / 1000, td.roadWidthMetres, srcBadge), x: x + 14, y: y + 58, size: 11, bold: false, color: cream)
+                // Outline preview cleanly centred below metadata
+                let mapH = max(56, ch - 118)
+                let mapW = cw - 36
+                let sc = min(mapW / CGFloat(max(1, td.maxX - td.minX)), mapH / CGFloat(max(1, td.maxZ - td.minZ)))
+                let ox = x + cw * 0.5 - CGFloat(td.minX + td.maxX) * 0.5 * sc
+                let oy = y + 84 + mapH * 0.5 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.72, green: 0.78, blue: 0.74, alpha: 0.9))
                 ctx.setLineWidth(2.2)
                 for k in stride(from: 0, to: td.count, by: 4) {
@@ -934,8 +939,10 @@ final class MetalRenderer {
                     if k == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
                 }
                 ctx.closePath(); ctx.strokePath()
+                let shortNote = td.eraNote.count > 44 ? String(td.eraNote.prefix(42)) + "…" : td.eraNote
+                drawString(ctx, shortNote, x: x + 14, y: y + ch - 26, size: 10.2, bold: false, color: cream)
             }
-            drawString(ctx, "1–5 / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 48, size: 14, bold: true, color: cream)
+            drawString(ctx, "1–\(ids.count) / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 46, size: 14, bold: true, color: cream)
 
         case .session:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.65))

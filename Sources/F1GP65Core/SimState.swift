@@ -98,13 +98,13 @@ public final class RaceReplayRecorder {
 /// Complete game & simulation state for F1 GP 65 (typed Swift — no 6502 memory map).
 public final class GameSim {
     public var screen: AppScreen = .title
-    public var trackID: TrackID = .silverstone
-    public var track: TrackData = TrackData.load(.silverstone)
+    public var trackID: TrackID = .silverstone65
+    public var track: TrackData = TrackData.load(.silverstone65)
     public var sessionMode: SessionMode = .practice
     public var raceClass: RaceClass = .amateur
     public var raceLaps: Int = 5
     public var playerName: String = "A. FRASER"
-    public var setup: CarSetup = CarSetup.load(for: .silverstone, fallback: TrackData.load(.silverstone).recommendedSetup)
+    public var setup: CarSetup = CarSetup.load(for: .silverstone65, fallback: TrackData.load(.silverstone65).recommendedSetup)
 
     // Session state
     public var phase: RacePhase = .practice
@@ -140,7 +140,7 @@ public final class GameSim {
     // Replay & racing line
     public let replay = RaceReplayRecorder()
     public var lastReplay: [ReplayKeyframe] = []
-    public var racingLine: RacingLine = RacingLine.build(for: TrackData.load(.silverstone))
+    public var racingLine: RacingLine = RacingLine.build(for: TrackData.load(.silverstone65))
 
     // Audio & rumble outputs (read by app shell)
     public var playerRumble = RumbleOutput()
@@ -155,7 +155,7 @@ public final class GameSim {
     private let fixedDT = 1.0 / 120.0
 
     public init() {
-        loadTrack(.silverstone)
+        loadTrack(.silverstone65)
     }
 
     public func loadTrack(_ id: TrackID) {
@@ -586,9 +586,12 @@ public final class GameSim {
         standings = scores.map { $0.0 }
     }
 
-    /// Lightweight deterministic demo/auto-driver following the optimal line.
+    /// Smooth speed-adaptive Pure Pursuit demo/auto-driver following the safe racing line
+    /// with full kinematic braking lookahead, yaw damping, and clean upshift/downshift timing.
     private func computeAutoDriverInput() -> DriverInput {
         var inp = DriverInput()
+        inp.digitalSteer = false
+        inp.casEnabled = true
         if !player.engineRunning {
             inp.starter = true
             return inp
@@ -597,37 +600,106 @@ public final class GameSim {
             inp.shiftUp = true
             return inp
         }
-        let lookSeg = track.wrapIndex(player.segmentIndex + 8)
-        let opt = racingLine.optimised[lookSeg]
-        let curTarget = racingLine.optimised[player.segmentIndex]
-        let samp = track.sample(index: lookSeg, t: 0)
-        let targetX = samp.x + samp.rx * opt.latOffset
-        let targetZ = samp.z + samp.rz * opt.latOffset
-        let desiredYaw = atan2(targetX - player.x, targetZ - player.z)
-        var err = desiredYaw - player.yaw
-        while err > .pi { err -= 2 * .pi }
-        while err < -.pi { err += 2 * .pi }
-        inp.steer = max(-1.0, min(1.0, err * 3.8))
 
-        let v = player.vz
-        let vTarget = min(curTarget.speed, opt.speed)
-        if v < vTarget - 1.5 {
-            inp.throttle = 1.0
-            inp.brake = 0.0
-        } else if v > vTarget + 2.5 {
-            inp.throttle = 0.0
-            inp.brake = min(1.0, (v - vTarget) / 8.0)
+        let v = max(0.0, player.vz)
+        let line = racingLine.conservative
+
+        // 1. Speed-adaptive Pure Pursuit lookahead (smooth in hairpins, calm & steady at 140 mph)
+        let lookDist = max(8.2, min(26.0, 6.8 + v * 0.31))
+        var accDist = 0.0
+        var lookSeg = player.segmentIndex
+        var steps = 0
+        while accDist < lookDist && steps < 40 {
+            accDist += max(1.0, track.points[lookSeg].ds)
+            lookSeg = track.wrapIndex(lookSeg + 1)
+            steps += 1
+        }
+        let targetPt = line[lookSeg]
+        let dx = targetPt.x - player.x
+        let dz = targetPt.z - player.z
+        let dist = max(2.0, hypot(dx, dz))
+        let desiredYaw = atan2(dx, dz)
+        var alpha = desiredYaw - player.yaw
+        while alpha > .pi { alpha -= 2 * .pi }
+        while alpha < -.pi { alpha += 2 * .pi }
+
+        // Exact pure-pursuit curvature + front-wheel angle, normalized to current speed-dependent lock.
+        // Damp ONLY excess yaw rate above the corner's steady-state yaw rate so we never fight turn-in!
+        let vSteer = max(7.0, v)
+        let curLock = min(Lotus33Physics.maxSteerAngle, atan(Lotus33Physics.wheelbase * 1.70 * Lotus33Physics.gravity / (vSteer * vSteer)) + 0.042)
+        let ppCurv = 2.0 * sin(alpha) / dist
+        let ppAngle = atan(Lotus33Physics.wheelbase * ppCurv)
+        let targetYawRate = v * ppCurv
+        let excessYaw = player.yawRate - targetYawRate
+        let desiredRatio = max(-1.0, min(1.0, (ppAngle / max(0.04, curLock)) - excessYaw * 0.18))
+
+        // Exact inverse of Lotus33Physics.shapeSteer(raw) = 0.42*u + 0.58*u^2 (0.02 deadzone)
+        // so Pure Pursuit commands map 1:1 linearly onto front-wheel lock.
+        let mag = abs(desiredRatio)
+        let rawMag: Double
+        if mag < 1e-4 {
+            rawMag = 0.0
         } else {
-            inp.throttle = 0.55
+            let u = (-0.42 + sqrt(0.42 * 0.42 + 4.0 * 0.58 * mag)) / (2.0 * 0.58)
+            rawMag = min(1.0, 0.02 + u * 0.98)
+        }
+        inp.steer = desiredRatio < 0 ? -rawMag : rawMag
+
+        // 2. Full kinematic braking lookahead using TRUE track curvature (never ppCurv, to avoid brake-loop!)
+        let roadCurv = abs(track.points[player.segmentIndex].curvature)
+        var vLimit = min(line[player.segmentIndex].speed * 0.85, 67.0)
+        // Extra corner-entry/mid-corner grip cap for very tight hairpins (R < 50 m)
+        if roadCurv > 0.020 {
+            vLimit = min(vLimit, sqrt(0.94 * Lotus33Physics.gravity / roadCurv))
+        }
+        var scanDist = 0.0
+        var scanSeg = player.segmentIndex
+        let brakeCap = 7.0 // conservative deceleration (m/s^2) leaving ample bias-ply grip margin
+        for _ in 0..<68 {
+            scanDist += max(1.0, track.points[scanSeg].ds)
+            scanSeg = track.wrapIndex(scanSeg + 1)
+            let aheadCurv = abs(track.points[scanSeg].curvature)
+            var vAhead = line[scanSeg].speed * 0.85
+            if aheadCurv > 0.020 {
+                vAhead = min(vAhead, sqrt(0.94 * Lotus33Physics.gravity / aheadCurv))
+            }
+            let vAllow = sqrt(vAhead * vAhead + 2.0 * brakeCap * scanDist)
+            if vAllow < vLimit { vLimit = vAllow }
+            if scanDist > 260.0 { break }
+        }
+        // Gently ease speed if drifting slightly wide off the track edge
+        let offRatio = abs(player.latOffset) / max(1.0, track.halfWidth - 0.8)
+        if offRatio > 0.80 {
+            vLimit *= max(0.65, 1.0 - (offRatio - 0.80) * 1.0)
+        }
+
+        // Smooth throttle / brake modulation + natural 1965 throttle-feathering when catching a slide
+        // and gentle trail-brake taper when turning hard (prevents split-mu kerb/grass spins!)
+        let slideScale = max(0.20, 1.0 - max(0.0, abs(excessYaw) - 0.18) * 1.8 - max(0.0, abs(player.vx) - 2.2) * 0.25)
+        let brakeCapSteer = max(0.45, 1.0 - max(0.0, abs(desiredRatio) - 0.30) * 0.70)
+        let vErr = vLimit - v
+        if vErr > 2.0 {
+            inp.throttle = (abs(alpha) > 0.20 ? 0.55 : 1.0) * slideScale
             inp.brake = 0.0
+        } else if vErr > -0.8 {
+            inp.throttle = max(0.14, min(0.85, 0.30 + (vErr + 0.8) * 0.18)) * slideScale
+            inp.brake = 0.0
+        } else {
+            inp.throttle = 0.0
+            inp.brake = min(0.95 * brakeCapSteer, (-vErr - 0.5) / 6.5)
         }
-        // Shift logic
-        if player.rpm > 10150 && player.gear < 6 && player.shiftTimer <= 0 {
-            inp.shiftUp = true
-        } else if player.rpm < 6400 && player.gear > 2 && player.shiftTimer <= 0 && v < 48 {
-            inp.shiftDown = true
+
+        // 3. Clean shift timing (upshift near 12 o'clock redline, downshift cleanly under braking)
+        if player.shiftTimer <= 0 {
+            if player.rpm > 10150 && player.gear < 6 && inp.brake < 0.15 {
+                inp.shiftUp = true
+            } else if player.gear > 2 {
+                let downThreshold = inp.brake > 0.25 ? 7300.0 : 6200.0
+                if player.rpm < downThreshold {
+                    inp.shiftDown = true
+                }
+            }
         }
-        inp.casEnabled = true
         return inp
     }
 

@@ -49,7 +49,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
         try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("02_pits_wide.png"))
         print("Saved 02_pits_wide.png (1600x900)")
     }
-    sim.loadTrack(.silverstone)
+    sim.loadTrack(.silverstone65)
     sim.startPractice(demo: true)
     for _ in 0..<260 { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
     snap("03_silverstone_cockpit", .cockpit)
@@ -57,10 +57,14 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
         try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("03_silverstone_cockpit_wide.png"))
         print("Saved 03_silverstone_cockpit_wide.png (1600x900)")
     }
-    sim.screen = .tracks; sim.menuCursor = 1
+    sim.screen = .tracks; sim.menuCursor = 2
     if let rgba = metal.renderOffscreen(sim: sim, width: 1280, height: 768, now: 4.0) {
         try? savePNG(rgba, width: 1280, height: 768, to: outDir.appendingPathComponent("04_tracks_menu.png"))
         print("Saved 04_tracks_menu.png (1280x768)")
+    }
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("04_tracks_menu_wide.png"))
+        print("Saved 04_tracks_menu_wide.png (1600x900)")
     }
     // Snap right at a tight Brands Hatch corner (Druids ~ idx 140) to inspect tarmac/rubber groove alignment
     sim.loadTrack(.brandsHatch)
@@ -82,6 +86,16 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
     if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
         try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("07_silverstone65_chase.png"))
         print("Saved 07_silverstone65_chase.png (1600x900)")
+    }
+    // Snap clean-room Brands Hatch 64 pit straight
+    sim.loadTrack(.brandsHatch64)
+    sim.startPractice(demo: false)
+    Lotus33Physics.place(&sim.player, on: sim.track, index: 0, latOffset: 0.0)
+    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 32; sim.player.rpm = 7200
+    metal.cameraMode = .cockpit
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("08_brands64_pits.png"))
+        print("Saved 08_brands64_pits.png (1600x900)")
     }
     exit(0)
 }
@@ -599,11 +613,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
             if confirm { sim.screen = .tracks; sim.menuCursor = 0 }
         case .tracks:
             let count = TrackID.allCases.count
-            if code == 18 { sim.menuCursor = 0 }
-            else if code == 19 { sim.menuCursor = 1 }
-            else if code == 20 { sim.menuCursor = 2 }
-            else if code == 21 { sim.menuCursor = 3 }
-            else if code == 23, count > 4 { sim.menuCursor = 4 }
+            let numKeys: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+            if let k = numKeys.firstIndex(of: code), k < count { sim.menuCursor = k }
             else if code == 125 || code == 124 { sim.menuCursor = (sim.menuCursor + 1) % count }
             else if code == 126 || code == 123 { sim.menuCursor = (sim.menuCursor + count - 1) % count }
             else if confirm {

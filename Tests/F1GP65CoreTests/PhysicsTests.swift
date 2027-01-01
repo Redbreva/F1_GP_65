@@ -3,14 +3,33 @@ import XCTest
 
 final class PhysicsTests: XCTestCase {
     func testPeriodTracksLoad() {
-        XCTAssertEqual(TrackID.allCases, [.silverstone, .silverstone65, .brandsHatch, .oultonPark, .snetterton])
+        XCTAssertEqual(TrackID.allCases, [
+            .silverstone65,
+            .brandsHatch, .brandsHatch64,
+            .oultonPark, .oultonPark63,
+            .snetterton, .snetterton63,
+        ])
         for id in TrackID.allCases {
             let t = TrackData.load(id)
             XCTAssertGreaterThan(t.lengthMetres, 2500)
             XCTAssertGreaterThan(t.points.count, 500)
             XCTAssertGreaterThan(t.trees.count, 100)
-            print("\(id.rawValue): \(Int(t.lengthMetres))m, width=\(t.roadWidthMetres)m, est=\(t.estimatedLapSeconds)s")
+            print("\(id.rawValue): \(Int(t.lengthMetres))m, width=\(t.roadWidthMetres)m, pits=\(t.stands.filter { $0.kind == 1 }.count), stands=\(t.stands.count), trees=\(t.trees.count), est=\(t.estimatedLapSeconds)s")
         }
+    }
+
+    func testCleanRoomHistoricTracksMetadata() {
+        let bh = TrackData.load(.brandsHatch64)
+        XCTAssertGreaterThan(bh.lengthMetres, 3850)
+        XCTAssertEqual(bh.stands.filter { $0.kind == 1 }.count, 3)
+
+        let op = TrackData.load(.oultonPark63)
+        XCTAssertGreaterThan(op.lengthMetres, 4250)
+        XCTAssertEqual(op.stands.filter { $0.kind == 1 }.count, 3)
+
+        let sn = TrackData.load(.snetterton63)
+        XCTAssertGreaterThan(sn.lengthMetres, 3150)
+        XCTAssertEqual(sn.stands.filter { $0.kind == 1 }.count, 3)
     }
 
     func testSilverstone65CleanRoomAccuracyAndDemo() {
@@ -58,7 +77,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testTopSpeedAndStraightLineAccel() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = true; s.gear = 2; s.rpm = 4500
@@ -98,19 +117,47 @@ final class PhysicsTests: XCTestCase {
         XCTAssertGreaterThan(peak, 0.05)
     }
 
-    func testDemoAutoDriverRunsCleanlyAtSilverstone() {
-        let sim = GameSim()
-        sim.loadTrack(.silverstone)
-        sim.startPractice(demo: true)
-        for _ in 0..<(60 * 15) {
-            sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput())
+    func testDemoAutoDriverRunsCleanlyOnAllTracks() {
+        for id in TrackID.allCases {
+            let sim = GameSim()
+            sim.loadTrack(id)
+            sim.startPractice(demo: true)
+            var maxAbsLat = 0.0
+            var maxSpeedMPH = 0.0
+            var crashCount = 0
+            var offTrackTicks = 0
+            var prevCrash = 0.0
+            var firstOffLog: String? = nil
+            let totalTicks = 60 * 140 // full lap+ (140 simulated seconds) per circuit!
+            for tick in 0..<totalTicks {
+                sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput())
+                let absLat = abs(sim.player.latOffset)
+                maxAbsLat = max(maxAbsLat, absLat)
+                maxSpeedMPH = max(maxSpeedMPH, sim.player.speedMPH)
+                if absLat > sim.track.halfWidth + 0.6 {
+                    offTrackTicks += 1
+                    if firstOffLog == nil {
+                        let p = sim.player
+                        let seg = p.segmentIndex
+                        let pt = sim.track.points[seg]
+                        firstOffLog = String(format: "firstOff@t=%.1fs seg=%d(frac=%.2f) v=%.1fm/s(%.0fmph) lat=%.2f/%.2f curv=%+.4f lineSpd=%.1f yawRate=%+.2f steer=%+.2f",
+                                             Double(tick)/60.0, seg, Double(seg)/Double(sim.track.count), p.vz, p.speedMPH, p.latOffset, sim.track.halfWidth, pt.curvature, sim.racingLine.conservative[seg].speed, p.yawRate, p.visualSteerRatio)
+                    }
+                }
+                if sim.player.fenceCrashTimer > 0 && prevCrash == 0 { crashCount += 1 }
+                prevCrash = sim.player.fenceCrashTimer
+            }
+            let offPct = Double(offTrackTicks) / Double(totalTicks) * 100.0
+            print(String(format: "DEMO %-14@: dist=%4.0fm vmax=%5.1fmph max|lat|=%4.2fm (halfW=%4.2fm) off=%.1f%% crashes=%d %@",
+                         id.rawValue, sim.totalDistancePlayer, maxSpeedMPH, maxAbsLat, sim.track.halfWidth, offPct, crashCount, firstOffLog ?? "OK"))
+            XCTAssertGreaterThan(sim.totalDistancePlayer, 1500.0, "\(id.rawValue): demo should cover strong distance in 60s")
+            XCTAssertEqual(crashCount, 0, "\(id.rawValue): demo auto-driver must not crash")
+            XCTAssertLessThan(offPct, 2.0, "\(id.rawValue): demo should stay on the tarmac")
         }
-        XCTAssertGreaterThan(sim.totalDistancePlayer, 350.0)
-        XCTAssertEqual(sim.player.fenceCrashTimer, 0.0, "Demo auto-driver should stay on track")
     }
 
     func testStationarySteeringDoesNotMoveCar() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = true; s.gear = 1 // Neutral, parked!
@@ -129,7 +176,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testKeyboardTapAt100MPHIsSmoothAndControllable() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = true; s.gear = 5; s.vz = 44.7; s.rpm = 8200 // 100 mph!
@@ -161,7 +208,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testHardBrakingFrom130MPHOnControllerStaysStraight() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = true; s.gear = 6; s.vz = 58.1; s.rpm = 9200 // 130 mph
@@ -190,7 +237,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testStalledInGearSteeringDoesNotSpinCarOnSpot() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = false // Stalled!
@@ -213,7 +260,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testCrashResetsGearToNeutral() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.gear = 4 // 3rd gear
@@ -228,7 +275,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testBrakingDivesNoseAndAccelLiftsNose() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = true; s.gear = 5; s.vz = 54.0; s.rpm = 8800; s.trackSlope = 0
@@ -252,7 +299,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testReverseAndFirstDoNotStall() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         var s = CarPhysicsState()
         Lotus33Physics.place(&s, on: track, index: 0)
         s.engineRunning = true; s.gear = 1; s.rpm = 1800
@@ -301,7 +348,7 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testClubCornerAt65MPHAndHairpinAt45MPH() {
-        let track = TrackData.load(.silverstone)
+        let track = TrackData.load(.silverstone65)
         func steadyTurn(mph: Double) -> (latG: Double, radius: Double) {
             var s = CarPhysicsState()
             Lotus33Physics.place(&s, on: track, index: 0)
