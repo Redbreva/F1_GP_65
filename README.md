@@ -1,6 +1,8 @@
 # F1 GP 65
 
-A standalone, **Hi-Res-only** mid-1960s Grand Prix simulator for macOS, inspired by the golden 1.5-litre Formula 1 era and finished in deep British Racing Green and yellow.
+**[▶ Play in Browser (WebGL2)](https://redbreva.github.io/F1_GP_65/)** · [Download macOS App (Releases)](https://github.com/Redbreva/F1_GP_65/releases/latest)
+
+A standalone, **Hi-Res-only** mid-1960s Grand Prix simulator for macOS and modern browsers (WebGL2 + Web Audio + Gamepad API), inspired by the golden 1.5-litre Formula 1 era and finished in deep British Racing Green and yellow.
 
 It matches the house style of the rest of the series (macOS AppKit window, native BRG & brass shortcut bar, keyboard & controller support with rumble), with **no Classic BBC mode** and **zero Acornsoft files or downloads**:
 
