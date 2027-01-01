@@ -97,6 +97,24 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
         try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("08_brands64_pits.png"))
         print("Saved 08_brands64_pits.png (1600x900)")
     }
+    // Snap Brands Hatch 64 Surtees looking straight across valley at Hawthorn/Westfield ridge (Mark's exact bug report angle!)
+    let surteesIdx = Int(Double(sim.track.count) * 0.365)
+    Lotus33Physics.place(&sim.player, on: sim.track, index: surteesIdx, latOffset: -1.5)
+    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 28; sim.player.rpm = 7000
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("09_brands64_surtees.png"))
+        print("Saved 09_brands64_surtees.png (1600x900)")
+    }
+    // Snap Oulton Park 63 Cascades/Lakeside looking across elevation drop
+    sim.loadTrack(.oultonPark63)
+    sim.startPractice(demo: false)
+    let cascIdx = Int(Double(sim.track.count) * 0.22)
+    Lotus33Physics.place(&sim.player, on: sim.track, index: cascIdx, latOffset: 0.0)
+    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 30; sim.player.rpm = 7200
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("10_oulton63_cascades.png"))
+        print("Saved 10_oulton63_cascades.png (1600x900)")
+    }
     exit(0)
 }
 

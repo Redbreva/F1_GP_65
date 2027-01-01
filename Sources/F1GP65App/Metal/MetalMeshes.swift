@@ -460,9 +460,11 @@ struct Track3DMeshes {
         let vergeCol = SIMD4<Float>(0.42, 0.37, 0.26, 1)
         let curbRed = SIMD4<Float>(0.76, 0.16, 0.14, 1)
         let curbWhite = SIMD4<Float>(0.90, 0.88, 0.81, 1)
-        let wideGrass: Float = 95.0
+        // Compact flat trackside apron (just beyond the solid catch fence & tree line) so elevated ridges
+        // NEVER cantilever horizontally across lower valleys as floating shelves!
+        let apronWidth: Float = hw + Float(TrackData.fenceRunOff) + 3.0
 
-        rb.reserve(n * 36)
+        rb.reserve(n * 42)
         for i in 0..<n {
             let i1 = (i + 1) % n
             let p0 = track.points[i], p1 = track.points[i1]
@@ -517,15 +519,124 @@ struct Track3DMeshes {
             rb.quad(c0 - r0 * (hw + vw), c1 - r1 * (hw + vw), c1 - r1 * hw, c0 - r0 * hw, col: vergeCol, mat: MatID.grass, roughness: 0.92)
             rb.quad(c0 + r0 * hw, c1 + r1 * hw, c1 + r1 * (hw + vw), c0 + r0 * (hw + vw), col: vergeCol, mat: MatID.grass, roughness: 0.92)
 
-            // Wide lush British grass skirt (slight outer roll, +Y normal)
-            let outerDrop = SIMD3<Float>(0, -0.45, 0)
-            rb.quad(c0 - r0 * wideGrass + outerDrop, c1 - r1 * wideGrass + outerDrop, c1 - r1 * (hw + vw), c0 - r0 * (hw + vw), col: grassCol, mat: MatID.grass, roughness: 0.92)
-            rb.quad(c0 + r0 * (hw + vw), c1 + r1 * (hw + vw), c1 + r1 * wideGrass + outerDrop, c0 + r0 * wideGrass + outerDrop, col: grassCol, mat: MatID.grass, roughness: 0.92)
+            // Trackside grass apron out past the solid catch fence, then a grounded sloped turf embankment
+            // tucked seamlessly into the continuous rolling hillside heightfield below.
+            let outerDrop = SIMD3<Float>(0, -0.25, 0)
+            let bankDrop = SIMD3<Float>(0, -6.5, 0)
+            let bankOut = apronWidth + 9.0
+            let lApron0 = c0 - r0 * apronWidth + outerDrop
+            let lApron1 = c1 - r1 * apronWidth + outerDrop
+            let rApron0 = c0 + r0 * apronWidth + outerDrop
+            let rApron1 = c1 + r1 * apronWidth + outerDrop
+            rb.quad(lApron0, lApron1, c1 - r1 * (hw + vw), c0 - r0 * (hw + vw), col: grassCol, mat: MatID.grass, roughness: 0.92)
+            rb.quad(c0 + r0 * (hw + vw), c1 + r1 * (hw + vw), rApron1, rApron0, col: grassCol, mat: MatID.grass, roughness: 0.92)
+            let bankCol = SIMD4<Float>(0.13, 0.28, 0.10, 1)
+            rb.quad(c0 - r0 * bankOut + bankDrop, c1 - r1 * bankOut + bankDrop, lApron1, lApron0, col: bankCol, mat: MatID.grass, roughness: 0.95)
+            rb.quad(rApron0, rApron1, c1 + r1 * bankOut + bankDrop, c0 + r0 * bankOut + bankDrop, col: bankCol, mat: MatID.grass, roughness: 0.95)
         }
-        // Vast flat base ground plane slightly below track minimum (+Y normal!)
-        let gSize: Float = 1600
-        rb.quad(SIMD3(-gSize, -0.6, -gSize), SIMD3(-gSize, -0.6, gSize), SIMD3(gSize, -0.6, gSize), SIMD3(gSize, -0.6, -gSize),
-                col: SIMD4(0.14, 0.30, 0.11, 1), mat: MatID.grass, roughness: 0.95)
+
+        // Continuous rolling countryside heightfield spanning the whole circuit valley & hills.
+        // Smooth inverse-distance blend of track elevations guarantees NO floating ridges on Brands Hatch /
+        // Oulton Park while clamping strictly below nearby tarmac so roads are NEVER buried!
+        let minTX = Float(track.minX), maxTX = Float(track.maxX)
+        let minTZ = Float(track.minZ), maxTZ = Float(track.maxZ)
+        var minTY = Float.greatestFiniteMagnitude
+        var maxTY = -Float.greatestFiniteMagnitude
+        let sampleStride = max(1, n / 160)
+        var refPts: [(x: Float, y: Float, z: Float)] = []
+        refPts.reserveCapacity(n / sampleStride + 1)
+        for i in stride(from: 0, to: n, by: sampleStride) {
+            let p = track.points[i]
+            let px = Float(p.x), py = Float(p.y), pz = Float(p.z)
+            refPts.append((px, py, pz))
+            if py < minTY { minTY = py }
+            if py > maxTY { maxTY = py }
+        }
+        let elevRange = max(1.0, maxTY - minTY)
+        let pad: Float = 420.0
+        let gx0 = minTX - pad, gx1 = maxTX + pad
+        let gz0 = minTZ - pad, gz1 = maxTZ + pad
+        let gridN = 84
+        var heights = [Float](repeating: minTY - 0.5, count: (gridN + 1) * (gridN + 1))
+        let softSq: Float = 52.0 * 52.0
+        let clearDistSq: Float = (apronWidth + 4.0) * (apronWidth + 4.0)
+        for iz in 0...gridN {
+            let wz = gz0 + (gz1 - gz0) * Float(iz) / Float(gridN)
+            for ix in 0...gridN {
+                let wx = gx0 + (gx1 - gx0) * Float(ix) / Float(gridN)
+                var wSum: Float = 0.0001
+                var ySum: Float = (minTY - 0.5) * 0.0001
+                var nearMinY = Float.greatestFiniteMagnitude
+                for rp in refPts {
+                    let dx = wx - rp.x
+                    let dz = wz - rp.z
+                    let d2 = dx * dx + dz * dz
+                    let w = 1.0 / (d2 + softSq)
+                    wSum += w
+                    ySum += w * rp.y
+                    if d2 < clearDistSq && rp.y < nearMinY {
+                        nearMinY = rp.y
+                    }
+                }
+                var h = ySum / wSum - 0.35
+                // Keep terrain strictly below nearby road surface even where hills drop rapidly beside a track
+                if nearMinY < Float.greatestFiniteMagnitude {
+                    h = min(h, nearMinY - 0.42)
+                }
+                heights[iz * (gridN + 1) + ix] = h
+            }
+        }
+        // Build heightfield triangles with smooth per-vertex normals (+Y up) & subtle hillside colour variation
+        func hAt(_ ix: Int, _ iz: Int) -> Float {
+            let cx = max(0, min(gridN, ix))
+            let cz = max(0, min(gridN, iz))
+            return heights[cz * (gridN + 1) + cx]
+        }
+        let stepX = (gx1 - gx0) / Float(gridN)
+        let stepZ = (gz1 - gz0) / Float(gridN)
+        func sampleTerrainY(_ wx: Float, _ wz: Float) -> Float {
+            let fx = max(0, min(Float(gridN) - 0.001, (wx - gx0) / stepX))
+            let fz = max(0, min(Float(gridN) - 0.001, (wz - gz0) / stepZ))
+            let ix = Int(fx), iz = Int(fz)
+            let tx = fx - Float(ix), tz = fz - Float(iz)
+            let h00 = hAt(ix, iz), h10 = hAt(ix + 1, iz)
+            let h01 = hAt(ix, iz + 1), h11 = hAt(ix + 1, iz + 1)
+            let hx0 = h00 + (h10 - h00) * tx
+            let hx1 = h01 + (h11 - h01) * tx
+            return hx0 + (hx1 - hx0) * tz
+        }
+        rb.reserve(gridN * gridN * 6)
+        for iz in 0..<gridN {
+            let z0 = gz0 + stepZ * Float(iz)
+            let z1 = z0 + stepZ
+            for ix in 0..<gridN {
+                let x0 = gx0 + stepX * Float(ix)
+                let x1 = x0 + stepX
+                let h00 = hAt(ix, iz), h10 = hAt(ix + 1, iz)
+                let h01 = hAt(ix, iz + 1), h11 = hAt(ix + 1, iz + 1)
+                func vNorm(_ ixx: Int, _ izz: Int) -> SIMD3<Float> {
+                    let dhdx = (hAt(ixx + 1, izz) - hAt(ixx - 1, izz)) / (2.0 * stepX)
+                    let dhdz = (hAt(ixx, izz + 1) - hAt(ixx, izz - 1)) / (2.0 * stepZ)
+                    return simd_normalize(SIMD3<Float>(-dhdx, 1.0, -dhdz))
+                }
+                let p00 = SIMD3<Float>(x0, h00, z0)
+                let p10 = SIMD3<Float>(x1, h10, z0)
+                let p01 = SIMD3<Float>(x0, h01, z1)
+                let p11 = SIMD3<Float>(x1, h11, z1)
+                let n00 = vNorm(ix, iz), n10 = vNorm(ix + 1, iz)
+                let n01 = vNorm(ix, iz + 1), n11 = vNorm(ix + 1, iz + 1)
+                let hAvg = (h00 + h10 + h01 + h11) * 0.25
+                let hFrac = max(0.0, min(1.0, (hAvg - minTY) / elevRange))
+                let fieldCol = SIMD4<Float>(0.13 + hFrac * 0.04, 0.29 + hFrac * 0.06, 0.10 + hFrac * 0.02, 1)
+                rb.tri(p00, p01, p11, n0: n00, n1: n01, n2: n11, col: fieldCol, mat: MatID.grass, roughness: 0.94)
+                rb.tri(p00, p11, p10, n0: n00, n1: n11, n2: n10, col: fieldCol, mat: MatID.grass, roughness: 0.94)
+            }
+        }
+        // Vast flat distant meadow horizon plane slightly below minimum track elevation (+Y normal!)
+        let gSize: Float = 2000
+        let baseFloorY = minTY - 2.2
+        rb.quad(SIMD3(-gSize, baseFloorY, -gSize), SIMD3(-gSize, baseFloorY, gSize), SIMD3(gSize, baseFloorY, gSize), SIMD3(gSize, baseFloorY, -gSize),
+                col: SIMD4(0.13, 0.29, 0.10, 1), mat: MatID.grass, roughness: 0.95)
 
         // Props, fence posts, hay bales, period hoardings, trees, grandstands
         let pb = MeshBuilder()
@@ -567,9 +678,25 @@ struct Track3DMeshes {
         }
 
         // Realistic multi-species 3D British countryside trees (EVERY tree in `track.trees` is rendered & solid!)
+        // Ground every tree strictly to the apron / sloped bank / rolling hillside heightfield so no tree EVER hovers!
         for (idx, t) in track.trees.enumerated() {
             let h = Float(max(6.2, min(17.5, t.height * 1.15)))
-            let base = SIMD3<Float>(Float(t.x), Float(t.y), Float(t.z))
+            let txF = Float(t.x), tzF = Float(t.z)
+            let terrY = sampleTerrainY(txF, tzF)
+            let proj = track.project(x: t.x, z: t.z, hintIndex: nil)
+            let dist = Float(abs(proj.latOffset))
+            let roadY = Float(proj.y)
+            let groundY: Float
+            if dist <= apronWidth - 0.5 {
+                groundY = roadY - 0.22
+            } else if dist <= apronWidth + 9.0 {
+                let u = (dist - (apronWidth - 0.5)) / 9.5
+                let bankY = (roadY - 0.25) + (-6.25) * u
+                groundY = max(terrY, bankY) - 0.25
+            } else {
+                groundY = terrY - 0.28
+            }
+            let base = SIMD3<Float>(txF, groundY, tzF)
             let tr = Float(t.trunkRadius)
             let yaw = Float((idx * 137) % 360) * (.pi / 180.0)
             let cy = cos(yaw), sy = sin(yaw)
@@ -636,6 +763,9 @@ struct Track3DMeshes {
         for st in track.stands {
             let base = SIMD3<Float>(Float(st.x), Float(st.y), Float(st.z))
             let yaw = Float(st.along)
+            // Grounded foundation plinth so stands/garages on sloped hillsides never float at a corner
+            let foundHalf = st.kind == 1 ? SIMD3<Float>(11.0, 2.5, 3.3) : SIMD3<Float>(12.5, 2.5, 4.6)
+            pb.box(center: base + SIMD3(0, -2.5, 0), half: foundHalf, yaw: yaw, col: concrete * 0.72, mat: MatID.building, roughness: 0.90)
             if st.kind == 1 {
                 // Authentic 1965 low brick-and-concrete pit garages + open bays + flat spectator balcony
                 let rot = M4.rotYaw(yaw)
