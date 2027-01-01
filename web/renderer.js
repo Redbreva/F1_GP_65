@@ -837,56 +837,69 @@
       rb.quad(pt(p0, apronW, -0.04), pt(p1, apronW, -0.04), pt(p1, apronW + 12, -6.5), pt(p0, apronW + 12, -6.5), theme.bankCol, 2, [0, s0], [0, s1], [1, s1], [1, s0], 0, 0.95);
     }
 
-    // 2. Continuous 56x56 rolling hillside heightfield clamped strictly below nearby tarmac (zero grass in sky!)
-    const pad = 280, nx = 56, nz = 56;
+    // 2. Continuous 84x84 rolling hillside heightfield strictly clamped below nearby road surfaces (matches MetalMeshes.swift — zero grass in sky!)
+    const pad = 280, gridN = 84;
     const minX = b.minX - pad, maxX = b.maxX + pad, minZ = b.minZ - pad, maxZ = b.maxZ + pad;
     const minY = b.minY, maxY = b.maxY;
-    const dx = (maxX - minX) / nx, dz = (maxZ - minZ) / nz;
-    const gridY = new Float32Array((nx + 1) * (nz + 1));
-    for (let gz = 0; gz <= nz; gz++) {
+    const dx = (maxX - minX) / gridN, dz = (maxZ - minZ) / gridN;
+    const softSq = 28.0 * 28.0;
+    const clearDistSq = (apronW + 24.0) * (apronW + 24.0);
+    const refPts = [];
+    for (let k = 0; k < n; k += 4) refPts.push(track.points[k]);
+    const gridY = new Float32Array((gridN + 1) * (gridN + 1));
+    for (let gz = 0; gz <= gridN; gz++) {
       const z = minZ + gz * dz;
-      for (let gx = 0; gx <= nx; gx++) {
+      for (let gx = 0; gx <= gridN; gx++) {
         const x = minX + gx * dx;
-        let wSum = 0, ySum = 0, minD = Infinity;
-        for (let k = 0; k < n; k += 8) {
-          const p = track.points[k];
-          const d = Math.hypot(x - p.x, z - p.z);
-          if (d < minD) minD = d;
-          const w = 1.0 / (d * d + 2200.0);
+        let wSum = 0, ySum = 0, nearMinY = Infinity;
+        for (let ri = 0; ri < refPts.length; ri++) {
+          const p = refPts[ri];
+          const px = x - p.x, pz = z - p.z;
+          const d2 = px * px + pz * pz;
+          const w = 1.0 / (d2 + softSq);
           wSum += w; ySum += w * p.y;
+          if (d2 < clearDistSq && p.y < nearMinY) nearMinY = p.y;
         }
-        const baseY = wSum > 0 ? ySum / wSum : minY;
-        const hill = Math.max(0, Math.min(1, (minD - 36.0) / 140.0));
-        const undul = (Math.sin(x * 0.0085) * Math.cos(z * 0.0072) * 0.5 + 0.5) * 9.0;
-        const clearance = minD < 28 ? 0.65 : (minD < 52 ? 0.45 : 0.25);
-        gridY[gz * (nx + 1) + gx] = baseY - clearance + undul * hill * hill;
+        let hVal = ySum / wSum - 0.35;
+        // Strictly clamp below nearby tarmac even on steep drops like Brands Hatch 64 Paddock Hill Bend!
+        if (nearMinY < Infinity) hVal = Math.min(hVal, nearMinY - 0.42);
+        gridY[gz * (gridN + 1) + gx] = hVal;
       }
     }
+    const hAt = (ix, iz) => gridY[Math.max(0, Math.min(gridN, iz)) * (gridN + 1) + Math.max(0, Math.min(gridN, ix))];
     const sampleH = (x, z) => {
-      const fx = Math.max(0, Math.min(nx - 0.001, (x - minX) / dx));
-      const fz = Math.max(0, Math.min(nz - 0.001, (z - minZ) / dz));
+      const fx = Math.max(0, Math.min(gridN - 0.001, (x - minX) / dx));
+      const fz = Math.max(0, Math.min(gridN - 0.001, (z - minZ) / dz));
       const ix = Math.floor(fx), iz = Math.floor(fz);
       const tx = fx - ix, tz = fz - iz;
-      const a = gridY[iz * (nx + 1) + ix], b0 = gridY[iz * (nx + 1) + ix + 1];
-      const c = gridY[(iz + 1) * (nx + 1) + ix], d = gridY[(iz + 1) * (nx + 1) + ix + 1];
-      return (a * (1 - tx) + b0 * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+      return (hAt(ix, iz) * (1 - tx) + hAt(ix + 1, iz) * tx) * (1 - tz)
+           + (hAt(ix, iz + 1) * (1 - tx) + hAt(ix + 1, iz + 1) * tx) * tz;
     };
+    const vNorm = (ix, iz) => norm3([
+      -(hAt(ix + 1, iz) - hAt(ix - 1, iz)) / (2.0 * dx),
+      1.0,
+      -(hAt(ix, iz + 1) - hAt(ix, iz - 1)) / (2.0 * dz),
+    ]);
     const spanY = Math.max(1, maxY - minY);
-    for (let gz = 0; gz < nz; gz++) {
+    for (let gz = 0; gz < gridN; gz++) {
       const z0 = minZ + gz * dz, z1 = z0 + dz;
-      for (let gx = 0; gx < nx; gx++) {
+      for (let gx = 0; gx < gridN; gx++) {
         const x0 = minX + gx * dx, x1 = x0 + dx;
-        const y00 = gridY[gz * (nx + 1) + gx], y10 = gridY[gz * (nx + 1) + gx + 1];
-        const y01 = gridY[(gz + 1) * (nx + 1) + gx], y11 = gridY[(gz + 1) * (nx + 1) + gx + 1];
-        const t = Math.max(0, Math.min(1, ((y00 + y11) * 0.5 - minY) / spanY));
+        const h00 = hAt(gx, gz), h10 = hAt(gx + 1, gz), h01 = hAt(gx, gz + 1), h11 = hAt(gx + 1, gz + 1);
+        const n00 = vNorm(gx, gz), n10 = vNorm(gx + 1, gz), n01 = vNorm(gx, gz + 1), n11 = vNorm(gx + 1, gz + 1);
+        const t = Math.max(0, Math.min(1, ((h00 + h10 + h01 + h11) * 0.25 - minY) / spanY));
         const col = [
           theme.hillLow[0] + (theme.hillHigh[0] - theme.hillLow[0]) * t,
           theme.hillLow[1] + (theme.hillHigh[1] - theme.hillLow[1]) * t,
           theme.hillLow[2] + (theme.hillHigh[2] - theme.hillLow[2]) * t, 1,
         ];
-        rb.quad([x0, y00, z0], [x0, y01, z1], [x1, y11, z1], [x1, y10, z0], col, 2, [x0 * 0.02, z0 * 0.02], [x0 * 0.02, z1 * 0.02], [x1 * 0.02, z1 * 0.02], [x1 * 0.02, z0 * 0.02], 0, 0.96);
+        rb.tri([x0, h00, z0], [x0, h01, z1], [x1, h11, z1], n00, n01, n11, col, 2, [x0 * 0.02, z0 * 0.02], [x0 * 0.02, z1 * 0.02], [x1 * 0.02, z1 * 0.02], 0, 0.94);
+        rb.tri([x0, h00, z0], [x1, h11, z1], [x1, h10, z0], n00, n11, n10, col, 2, [x0 * 0.02, z0 * 0.02], [x1 * 0.02, z1 * 0.02], [x1 * 0.02, z0 * 0.02], 0, 0.94);
       }
     }
+    // Flat distant meadow horizon plane slightly below minimum track elevation (+Y normal)
+    const gSize = 2000, baseFloorY = minY - 2.2;
+    rb.quad([-gSize, baseFloorY, -gSize], [-gSize, baseFloorY, gSize], [gSize, baseFloorY, gSize], [gSize, baseFloorY, -gSize], theme.floorCol, 2, [0, 0], [0, 1], [1, 1], [1, 0], 0, 0.95);
 
     // 3. Solid perimeter fences (unique architecture per circuit!)
     const fDist = hw + fenceRO;
