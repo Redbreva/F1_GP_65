@@ -193,7 +193,7 @@ vertex PBROut pbr_vert(
     return o;
 }
 
-inline float sampleShadowPCF(depth2d<float> shadowMap, float4 sc) {
+inline float sampleShadowPCF(depth2d<float> shadowMap, float4 sc, float NdotL) {
     float3 proj = sc.xyz / max(sc.w, 1e-5);
     float2 uv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) {
@@ -201,11 +201,12 @@ inline float sampleShadowPCF(depth2d<float> shadowMap, float4 sc) {
     }
     constexpr sampler sSamp(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
     float2 texel = float2(1.0 / 2048.0);
-    float bias = 0.0012;
+    // Tight slope-scaled bias (~2-4cm) eliminates peter-panning gap under tyres while keeping zero acne!
+    float bias = max(0.00018, 0.00055 * (1.0 - NdotL));
     float sum = 0.0;
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
-            sum += shadowMap.sample_compare(sSamp, uv + float2(dx, dy) * texel * 1.4, proj.z - bias);
+            sum += shadowMap.sample_compare(sSamp, uv + float2(dx, dy) * texel * 1.25, proj.z - bias);
         }
     }
     return sum / 9.0;
@@ -323,13 +324,18 @@ fragment float4 pbr_frag(
         float3 glassCol = mix(albedo, envRef, 0.68) + float3(1.0, 0.96, 0.88) * glint;
         float glassAlpha = clamp(alpha + fres * 0.34 + glint * 0.36 + band, 0.0, 0.58);
         return float4(acesFilm(glassCol), glassAlpha);
+    } else if (mat == 12) {
+        // Soft grounded contact AO shadow beneath chassis & all 4 tyre contact patches
+        float2 p = (in.uv - float2(0.5, 0.5)) * 2.0;
+        float falloff = smoothstep(1.0, 0.15, length(p));
+        return float4(0.01, 0.015, 0.012, alpha * falloff * falloff);
     }
 
     // Shadow map lookup (soft PCF)
-    float shadow = (mat == 10) ? 1.0 : sampleShadowPCF(shadowMap, in.shadowCoord);
+    float NdotL = max(dot(N, L), 0.0);
+    float shadow = (mat == 10) ? 1.0 : sampleShadowPCF(shadowMap, in.shadowCoord, NdotL);
 
     // PBR Cook-Torrance direct sunlight
-    float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.001);
     float NdotH = max(dot(N, H), 0.0);
     float VdotH = max(dot(V, H), 0.0);

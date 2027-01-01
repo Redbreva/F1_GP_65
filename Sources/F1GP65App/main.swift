@@ -58,8 +58,9 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
     for (name, onTrack) in [("10_shortcut_bar_menu.png", false), ("11_shortcut_bar_racing.png", true)] {
         if onTrack { sim.loadTrack(.silverstone65); sim.startPractice(demo: false) }
         else { sim.screen = .title }
-        let bar = StripBarView(frame: NSRect(x: 0, y: 0, width: 1280, height: 50))
-        let bw = 1280, bh = 50
+        let barH = Int(RootContainerView.preferredStripHeight(for: 720))
+        let bar = StripBarView(frame: NSRect(x: 0, y: 0, width: 1280, height: barH))
+        let bw = 1280, bh = barH
         let cs = CGColorSpaceCreateDeviceRGB()
         var buf = [UInt8](repeating: 0, count: bw * bh * 4)
         if let cg = CGContext(data: &buf, width: bw, height: bh, bitsPerComponent: 8, bytesPerRow: bw * 4,
@@ -285,13 +286,13 @@ final class StripBarView: NSView {
 
     private func itemRects(_ items: [ShortcutItem], in bounds: CGRect) -> [CGRect] {
         guard !items.isEmpty else { return [] }
-        let padX: CGFloat = 10
-        let gap: CGFloat = 6
+        let padX: CGFloat = 8
+        let gap: CGFloat = 5
         let usableW = max(1, bounds.width - padX * 2 - gap * CGFloat(items.count - 1))
         let itemW = usableW / CGFloat(items.count)
-        let h = max(1, bounds.height - 10)
+        let h = max(1, bounds.height - 8)
         return (0..<items.count).map { i in
-            CGRect(x: padX + CGFloat(i) * (itemW + gap), y: 5, width: itemW, height: h)
+            CGRect(x: padX + CGFloat(i) * (itemW + gap), y: 4, width: itemW, height: h)
         }
     }
 
@@ -303,12 +304,12 @@ final class StripBarView: NSView {
     func drawItems(_ items: [ShortcutItem], in ctx: CGContext, bounds: CGRect) {
         let rects = itemRects(items, in: bounds)
 
-        // Deep British Racing Green gradient bar with thin brushed-brass lower trim
-        let barCol = CGColor(red: 0.032, green: 0.095, blue: 0.056, alpha: 1)
+        // Deep British Racing Green bar with crisp brushed-brass lower trim
+        let barCol = CGColor(red: 0.028, green: 0.088, blue: 0.050, alpha: 1)
         ctx.setFillColor(barCol)
         ctx.fill(bounds)
-        ctx.setFillColor(CGColor(red: 0.78, green: 0.66, blue: 0.28, alpha: 0.72))
-        ctx.fill(CGRect(x: 0, y: bounds.height - 1.5, width: bounds.width, height: 1.5))
+        ctx.setFillColor(CGColor(red: 0.80, green: 0.68, blue: 0.28, alpha: 0.78))
+        ctx.fill(CGRect(x: 0, y: bounds.height - 2.0, width: bounds.width, height: 2.0))
 
         for (i, item) in items.enumerated() {
             let r = rects[i]
@@ -316,67 +317,85 @@ final class StripBarView: NSView {
             let fill: CGColor
             let stroke: CGColor
             if !item.enabled {
-                fill = CGColor(red: 0.05, green: 0.08, blue: 0.06, alpha: 0.55)
+                fill = CGColor(red: 0.045, green: 0.075, blue: 0.055, alpha: 0.58)
                 stroke = CGColor(red: 0.22, green: 0.30, blue: 0.24, alpha: 0.38)
             } else if item.active {
-                fill = CGColor(red: 0.11, green: 0.32, blue: 0.17, alpha: 0.96)
-                stroke = CGColor(red: 0.94, green: 0.80, blue: 0.34, alpha: 0.95)
+                fill = CGColor(red: 0.12, green: 0.35, blue: 0.18, alpha: 0.98)
+                stroke = CGColor(red: 0.96, green: 0.82, blue: 0.32, alpha: 0.98)
             } else if isHover {
-                fill = CGColor(red: 0.09, green: 0.22, blue: 0.13, alpha: 0.96)
-                stroke = CGColor(red: 0.84, green: 0.74, blue: 0.38, alpha: 0.75)
+                fill = CGColor(red: 0.10, green: 0.24, blue: 0.14, alpha: 0.98)
+                stroke = CGColor(red: 0.86, green: 0.76, blue: 0.38, alpha: 0.80)
             } else {
-                fill = CGColor(red: 0.055, green: 0.135, blue: 0.082, alpha: 0.92)
-                stroke = CGColor(red: 0.42, green: 0.50, blue: 0.38, alpha: 0.52)
+                fill = CGColor(red: 0.058, green: 0.145, blue: 0.088, alpha: 0.95)
+                stroke = CGColor(red: 0.44, green: 0.54, blue: 0.40, alpha: 0.58)
             }
-            let p = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
+            let p = CGPath(roundedRect: r, cornerWidth: 7, cornerHeight: 7, transform: nil)
             ctx.setFillColor(fill); ctx.addPath(p); ctx.fillPath()
-            ctx.setStrokeColor(stroke); ctx.setLineWidth(item.active ? 1.5 : 1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.setStrokeColor(stroke); ctx.setLineWidth(item.active ? 2.0 : 1.15); ctx.addPath(p); ctx.strokePath()
 
             let alpha: CGFloat = item.enabled ? 1.0 : 0.38
             let badgeCol = item.active
-                ? NSColor(red: 0.98, green: 0.84, blue: 0.32, alpha: alpha)
-                : NSColor(red: 0.90, green: 0.88, blue: 0.80, alpha: alpha)
+                ? NSColor(red: 1.0, green: 0.86, blue: 0.30, alpha: alpha)
+                : NSColor(red: 0.94, green: 0.92, blue: 0.84, alpha: alpha)
             let titleCol = item.active
-                ? NSColor(red: 1.0, green: 0.97, blue: 0.86, alpha: alpha)
-                : NSColor(red: 0.78, green: 0.86, blue: 0.79, alpha: alpha)
-            let statCol = NSColor(red: 0.95, green: 0.82, blue: 0.34, alpha: alpha)
+                ? NSColor(red: 1.0, green: 0.98, blue: 0.88, alpha: alpha)
+                : NSColor(red: 0.88, green: 0.93, blue: 0.88, alpha: alpha)
+            let statCol = item.active
+                ? NSColor(red: 1.0, green: 0.86, blue: 0.30, alpha: alpha)
+                : NSColor(red: 0.82, green: 0.74, blue: 0.42, alpha: alpha)
 
-            // Keycap pill at top of button
-            let badgeFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, 9.5, nil)
-            let bAttr = CFAttributedStringCreate(nil, item.keyBadge as CFString, [kCTFontAttributeName: badgeFont, kCTForegroundColorAttributeName: badgeCol.cgColor] as CFDictionary)!
-            let bLine = CTLineCreateWithAttributedString(bAttr)
-            let bW = CGFloat(CTLineGetTypographicBounds(bLine, nil, nil, nil))
-            let kw = min(r.width - 8, max(24, bW + 10))
-            let kRect = CGRect(x: r.midX - kw * 0.5, y: r.minY + 3.5, width: kw, height: 14)
-            let kp = CGPath(roundedRect: kRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
-            ctx.setFillColor(CGColor(red: 0.02, green: 0.05, blue: 0.03, alpha: item.enabled ? 0.75 : 0.35))
-            ctx.addPath(kp); ctx.fillPath()
-            ctx.setStrokeColor(badgeCol.withAlphaComponent(item.active ? 0.75 : 0.32).cgColor)
-            ctx.setLineWidth(0.75); ctx.addPath(kp); ctx.strokePath()
+            let hScale = max(0.85, min(1.22, r.height / 58.0))
+            let wScale = max(0.68, min(1.18, r.width / 88.0))
+            let fScale = min(hScale, max(0.76, wScale))
 
-            func drawCtr(_ line: CTLine, cx: CGFloat, baseY: CGFloat) {
+            func drawCtrFit(_ line: CTLine, cx: CGFloat, baseY: CGFloat, maxW: CGFloat) {
                 let lw = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                let sx = (lw > maxW && lw > 0) ? maxW / lw : 1.0
                 ctx.saveGState()
-                ctx.translateBy(x: cx - lw * 0.5, y: baseY)
-                ctx.scaleBy(x: 1, y: -1)
+                ctx.translateBy(x: cx - lw * sx * 0.5, y: baseY)
+                ctx.scaleBy(x: sx, y: -1)
                 ctx.textPosition = .zero
                 CTLineDraw(line, ctx)
                 ctx.restoreGState()
             }
-            drawCtr(bLine, cx: r.midX, baseY: kRect.minY + 10.5)
 
-            let mainText = item.status.isEmpty ? item.title : "\(item.title)"
-            let tFont = CTFontCreateWithName("HelveticaNeue-CondensedBold" as CFString, 10.0, nil)
-            let tAttr = CFAttributedStringCreate(nil, mainText as CFString, [kCTFontAttributeName: tFont, kCTForegroundColorAttributeName: titleCol.cgColor] as CFDictionary)!
+            // Larger, high-contrast keycap pill at top of button
+            let badgePt = 12.5 * fScale
+            let badgeFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, badgePt, nil)
+            let bAttr = CFAttributedStringCreate(nil, item.keyBadge as CFString, [kCTFontAttributeName: badgeFont, kCTForegroundColorAttributeName: badgeCol.cgColor] as CFDictionary)!
+            let bLine = CTLineCreateWithAttributedString(bAttr)
+            let bW = CGFloat(CTLineGetTypographicBounds(bLine, nil, nil, nil))
+            let kH = round(max(16, min(23, r.height * 0.34)))
+            let kw = min(r.width - 8, max(30, bW + 14))
+            let kRect = CGRect(x: r.midX - kw * 0.5, y: r.minY + 4, width: kw, height: kH)
+            let kp = CGPath(roundedRect: kRect, cornerWidth: 4.5, cornerHeight: 4.5, transform: nil)
+            ctx.setFillColor(CGColor(red: 0.015, green: 0.045, blue: 0.025, alpha: item.enabled ? 0.85 : 0.38))
+            ctx.addPath(kp); ctx.fillPath()
+            ctx.setStrokeColor(badgeCol.withAlphaComponent(item.active ? 0.85 : 0.42).cgColor)
+            ctx.setLineWidth(1.0); ctx.addPath(kp); ctx.strokePath()
+
+            let bCap = CTFontGetCapHeight(badgeFont)
+            drawCtrFit(bLine, cx: r.midX, baseY: kRect.midY + bCap * 0.5, maxW: kw - 6)
+
+            // Large condensed bold action title + bold status readout
+            let maxTextW = max(12, r.width - 8)
+            let remTop = kRect.maxY + 2
+            let remH = max(16, r.maxY - remTop - 2)
+            let tPt = (item.status.isEmpty ? 15.0 : 13.5) * fScale
+            let tFont = CTFontCreateWithName("HelveticaNeue-CondensedBold" as CFString, tPt, nil)
+            let tAttr = CFAttributedStringCreate(nil, item.title as CFString, [kCTFontAttributeName: tFont, kCTForegroundColorAttributeName: titleCol.cgColor] as CFDictionary)!
             let tLine = CTLineCreateWithAttributedString(tAttr)
+            let tCap = CTFontGetCapHeight(tFont)
             if item.status.isEmpty {
-                drawCtr(tLine, cx: r.midX, baseY: r.minY + 31.5)
+                drawCtrFit(tLine, cx: r.midX, baseY: remTop + remH * 0.50 + tCap * 0.5, maxW: maxTextW)
             } else {
-                drawCtr(tLine, cx: r.midX, baseY: r.minY + 27.5)
-                let sFont = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, 8.2, nil)
+                drawCtrFit(tLine, cx: r.midX, baseY: remTop + remH * 0.32 + tCap * 0.5, maxW: maxTextW)
+                let sPt = 11.2 * fScale
+                let sFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, sPt, nil)
                 let sAttr = CFAttributedStringCreate(nil, item.status as CFString, [kCTFontAttributeName: sFont, kCTForegroundColorAttributeName: statCol.cgColor] as CFDictionary)!
                 let sLine = CTLineCreateWithAttributedString(sAttr)
-                drawCtr(sLine, cx: r.midX, baseY: r.minY + 37.5)
+                let sCap = CTFontGetCapHeight(sFont)
+                drawCtrFit(sLine, cx: r.midX, baseY: remTop + remH * 0.76 + sCap * 0.5, maxW: maxTextW)
             }
         }
     }
@@ -414,10 +433,14 @@ final class RootContainerView: NSView {
     var mtkView: NSView?
     var stripView: NSView?
 
+    static func preferredStripHeight(for containerHeight: CGFloat) -> CGFloat {
+        round(min(76.0, max(64.0, containerHeight * 0.092)))
+    }
+
     override func layout() {
         super.layout()
         guard let mtkView, let stripView else { return }
-        let stripH: CGFloat = 50.0
+        let stripH = Self.preferredStripHeight(for: bounds.height)
         stripView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: stripH)
         mtkView.frame = NSRect(x: 0, y: stripH, width: bounds.width, height: max(1, bounds.height - stripH))
     }
@@ -499,7 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
         let container = RootContainerView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         container.autoresizingMask = [.width, .height]
-        let stripH = round(min(68.0, h * (64.0 / 832.0)))
+        let stripH = RootContainerView.preferredStripHeight(for: h)
 
         mtkView = MetalGameView(frame: NSRect(x: 0, y: stripH, width: w, height: h - stripH), device: mr.device)
         mtkView.app = self

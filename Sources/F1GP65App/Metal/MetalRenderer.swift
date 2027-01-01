@@ -235,10 +235,10 @@ final class MetalRenderer {
         let camRight = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), camFwd))
         let camUp = simd_cross(camFwd, camRight)
 
-        // Directional sun shadow frustum following camera focus
-        let lightEye = shadowFocus + sunDir * 95.0
+        // Directional sun shadow frustum following camera focus (tighter near/far for sharper contact shadows!)
+        let lightEye = shadowFocus + sunDir * 85.0
         let lightView = M4.lookAtLH(eye: lightEye, target: shadowFocus)
-        let lightProj = M4.orthoLH(left: -58, right: 58, bottom: -58, top: 58, near: 5, far: 210)
+        let lightProj = M4.orthoLH(left: -52, right: 52, bottom: -52, top: 52, near: 20, far: 160)
 
         var elapsedLights: Float = -1
         if case .startingLights(let e) = sim.phase { elapsedLights = Float(e) }
@@ -500,9 +500,30 @@ final class MetalRenderer {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.mirrorGlassRight.vertexCount)
         }
 
-        // Practice-only translucent Racing Line ribbon + Lotus 33 curved Perspex windscreens
+        // Practice-only translucent Racing Line ribbon, grounded car contact AO shadows & Perspex windscreen
         enc.setRenderPipelineState(pbrAlphaPipe)
         enc.setDepthStencilState(depthReadOnly)
+        // Soft contact AO shadows beneath player/showroom car & nearby rivals so tyres sit solidly on tarmac!
+        let pSeg = sim.track.points[sim.track.wrapIndex(isShowroom ? 5 : p.segmentIndex)]
+        let shadowGroundY = isShowroom ? Float(pSeg.y) : Float(p.y - p.rideHeight)
+        let sgPos = isShowroom ? SIMD3<Float>(Float(pSeg.x), shadowGroundY, Float(pSeg.z)) : SIMD3(Float(p.x), shadowGroundY, Float(p.z))
+        let roadYaw = atan2(Float(pSeg.tx), Float(pSeg.tz))
+        let sgYaw = isShowroom ? roadYaw : Float(p.yaw)
+        let sgPitch = isShowroom ? Float(0) : atanf(Float(pSeg.slope)) * cos(sgYaw - roadYaw)
+        var aoU = DrawUniforms(model: M4.modelMatrix(pos: sgPos, yaw: sgYaw, pitch: sgPitch, roll: 0), tint: .zero, params: .zero)
+        enc.setVertexBuffer(carMeshes.contactShadow.buffer, offset: 0, index: 0)
+        enc.setVertexBytes(&aoU, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+        enc.setFragmentBytes(&aoU, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.contactShadow.vertexCount)
+        if !isShowroom {
+            for r in sim.rivals where !r.retired {
+                if hypot(r.x - Double(eye.x), r.z - Double(eye.z)) > 140 { continue }
+                var rao = DrawUniforms(model: M4.modelMatrix(pos: SIMD3(Float(r.x), Float(r.y), Float(r.z)), yaw: Float(r.yaw), pitch: 0, roll: 0), tint: .zero, params: .zero)
+                enc.setVertexBytes(&rao, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                enc.setFragmentBytes(&rao, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.contactShadow.vertexCount)
+            }
+        }
         if !isShowroom && sim.phase == .practice && sim.lineMode != .off {
             let lm = sim.lineMode == .conservative ? tm.racingLineConservative : tm.racingLineOptimised
             if let lm {
