@@ -472,38 +472,128 @@ struct Lotus33Meshes {
             detB.tube(from: SIMD3(side*0.22, 0.54, -1.55), to: SIMD3(side*0.19, 0.56, -1.96), r0: 0.032, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
             detB.tube(from: SIMD3(side*0.17, 0.38, -0.95), to: SIMD3(side*0.19, 0.46, -1.55), r0: 0.025, segs: 10, col: exhaust, mat: MatID.metal, metallic: 0.90, roughness: 0.26)
 
-            // Twin chrome bullet wing mirrors firmly bolted onto the BRG monocoque side coamings!
+            // Authentic 1965 spun-chrome Raydyot bullet wing mirrors firmly bolted onto the BRG coamings!
+            // Both housing, bezel lip, AND recessed glass disc share one driver-facing toe-in angle!
             let baseP = SIMD3<Float>(side * 0.296, 0.562, 0.495)
-            let podP  = SIMD3<Float>(side * 0.354, 0.648, 0.495)
-            // Bolted alloy mounting flange seated deeply into the green tub shoulder
-            detB.tube(from: baseP + SIMD3(0, -0.028, 0), to: baseP + SIMD3(0, 0.012, 0), r0: 0.030, r1: 0.020, segs: 14, col: alloy, mat: MatID.metal, metallic: 0.94, roughness: 0.22)
-            for rb in [Float(-0.014), Float(0.014)] {
-                detB.ellipsoid(center: baseP + SIMD3(0, 0.013, rb), radii: SIMD3(0.0042, 0.0042, 0.0042), stacks: 4, slices: 6, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.12)
+            let podP  = SIMD3<Float>(side * 0.356, 0.648, 0.488)
+            let toeYaw: Float = -side * 0.24 // angle mirror face gently INWARD toward the driver's eyes!
+            let rotM = M4.rotYaw(toeYaw)
+            func mp(_ lx: Float, _ ly: Float, _ lz: Float) -> SIMD3<Float> {
+                let v = rotM * SIMD4<Float>(lx, ly, lz, 0)
+                return podP + SIMD3(v.x, v.y, v.z)
             }
-            // Rigid tapered chrome stalk rising cleanly from the mounting flange to the mirror housing
-            detB.tube(from: baseP + SIMD3(0, 0.006, 0), to: podP, r0: 0.011, r1: 0.008, segs: 10, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
-            // Streamlined chrome mirror pod (live glass lens rendered as separate textured mesh facing driver!)
-            detB.ellipsoid(center: podP, radii: SIMD3(0.044, 0.042, 0.048), stacks: 8, slices: 14, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
+            func mn(_ lx: Float, _ ly: Float, _ lz: Float) -> SIMD3<Float> {
+                let v = rotM * SIMD4<Float>(lx, ly, lz, 0)
+                return simd_normalize(SIMD3(v.x, v.y, v.z))
+            }
+            // Bolted alloy mounting flange seated deeply into the green tub shoulder
+            detB.tube(from: baseP + SIMD3(0, -0.028, 0), to: baseP + SIMD3(0, 0.012, 0), r0: 0.030, r1: 0.020, segs: 16, col: alloy, mat: MatID.metal, metallic: 0.94, roughness: 0.22)
+            for rb in [Float(-0.014), Float(0.014)] {
+                detB.ellipsoid(center: baseP + SIMD3(0, 0.013, rb), radii: SIMD3(0.0042, 0.0042, 0.0042), stacks: 4, slices: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.12)
+            }
+            // Tapered chrome stalk rising cleanly into the underside of the bullet housing
+            detB.tube(from: baseP + SIMD3(0, 0.006, 0), to: mp(0, -0.032, 0.032), r0: 0.011, r1: 0.0085, segs: 12, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
+
+            // High-poly spun-chrome streamlined bullet shell (mouth at local z = 0, sleek nose tip at z = +0.106)
+            let bProfile: [(z: Float, r: Float)] = [
+                (0.000, 0.0430),
+                (0.006, 0.0452),
+                (0.018, 0.0462),
+                (0.036, 0.0445),
+                (0.056, 0.0392),
+                (0.076, 0.0305),
+                (0.092, 0.0195),
+                (0.102, 0.0090),
+                (0.106, 0.0005),
+            ]
+            let radSegs = 32
+            // Compute smooth per-ring axial slopes so the spun-chrome bullet cone has ZERO banding!
+            var ringSlopes = [Float](repeating: 0, count: bProfile.count)
+            for k in 0..<bProfile.count {
+                let prev = bProfile[max(0, k - 1)]
+                let next = bProfile[min(bProfile.count - 1, k + 1)]
+                let dz = max(0.001, next.z - prev.z)
+                ringSlopes[k] = (prev.r - next.r) / dz
+            }
+            for k in 0..<(bProfile.count - 1) {
+                let p0 = bProfile[k], p1 = bProfile[k + 1]
+                let s0z = ringSlopes[k], s1z = ringSlopes[k + 1]
+                for j in 0..<radSegs {
+                    let a0 = Float(j) / Float(radSegs) * 2 * .pi
+                    let a1 = Float(j + 1) / Float(radSegs) * 2 * .pi
+                    let c0 = cos(a0), s0 = sin(a0), c1 = cos(a1), s1 = sin(a1)
+                    let v00 = mp(c0 * p0.r, s0 * p0.r, p0.z)
+                    let v01 = mp(c1 * p0.r, s1 * p0.r, p0.z)
+                    let v10 = mp(c0 * p1.r, s0 * p1.r, p1.z)
+                    let v11 = mp(c1 * p1.r, s1 * p1.r, p1.z)
+                    let n00 = mn(c0, s0, s0z), n01 = mn(c1, s1, s0z)
+                    let n10 = mn(c0, s0, s1z), n11 = mn(c1, s1, s1z)
+                    detB.tri(v00, v10, v11, n0: n00, n1: n10, n2: n11, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.07)
+                    detB.tri(v00, v11, v01, n0: n00, n1: n11, n2: n01, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.07)
+                }
+            }
+            // Crisp rolled chrome front bezel lip framing the recessed glass edge with zero gap!
+            let lipR: Float = 0.0418, lipTube: Float = 0.0038
+            let minorSegs = 12
+            for j in 0..<radSegs {
+                let a0 = Float(j) / Float(radSegs) * 2 * .pi
+                let a1 = Float(j + 1) / Float(radSegs) * 2 * .pi
+                for m in 0..<minorSegs {
+                    let b0 = Float(m) / Float(minorSegs) * 2 * .pi
+                    let b1 = Float(m + 1) / Float(minorSegs) * 2 * .pi
+                    func lp(_ a: Float, _ b: Float) -> (SIMD3<Float>, SIMD3<Float>) {
+                        let rr = lipR + lipTube * cos(b)
+                        return (mp(cos(a) * rr, sin(a) * rr, lipTube * sin(b) - 0.001),
+                                mn(cos(a) * cos(b), sin(a) * cos(b), sin(b)))
+                    }
+                    let q0 = lp(a0, b0), q1 = lp(a1, b0), q2 = lp(a1, b1), q3 = lp(a0, b1)
+                    detB.tri(q0.0, q1.0, q2.0, n0: q0.1, n1: q1.1, n2: q2.1, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
+                    detB.tri(q0.0, q2.0, q3.0, n0: q0.1, n1: q2.1, n2: q3.1, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
+                }
+            }
+            // Subtle dark rubber gasket ring recessed tightly inside the chrome bezel lip
+            for j in 0..<radSegs {
+                let a0 = Float(j) / Float(radSegs) * 2 * .pi
+                let a1 = Float(j + 1) / Float(radSegs) * 2 * .pi
+                let rIn: Float = 0.0384, rOut: Float = 0.0410
+                let zG: Float = 0.0005
+                let nG = mn(0, 0, -1)
+                let p0 = mp(cos(a0) * rIn, sin(a0) * rIn, zG)
+                let p1 = mp(cos(a1) * rIn, sin(a1) * rIn, zG)
+                let p2 = mp(cos(a1) * rOut, sin(a1) * rOut, zG)
+                let p3 = mp(cos(a0) * rOut, sin(a0) * rOut, zG)
+                detB.tri(p0, p2, p1, n0: nG, n1: nG, n2: nG, col: dark, mat: MatID.tyre, roughness: 0.85)
+                detB.tri(p0, p3, p2, n0: nG, n1: nG, n2: nG, col: dark, mat: MatID.tyre, roughness: 0.85)
+            }
         }
-        // Build dedicated left & right flat circular mirror lenses with horizontally flipped UVs
+        // Build dedicated left & right flat circular mirror lenses seated FLUSH INSIDE each rotated bezel lip
         func makeMirrorDisc(side: Float) -> GPUMesh {
             let mb = MeshBuilder()
-            let podP = SIMD3<Float>(side * 0.354, 0.648, 0.445)
-            let r: Float = 0.0365
-            let segs = 24
-            let n = SIMD3<Float>(0, 0, -1)
+            let podP = SIMD3<Float>(side * 0.356, 0.648, 0.488)
+            let toeYaw: Float = -side * 0.24
+            let rotM = M4.rotYaw(toeYaw)
+            func mp(_ lx: Float, _ ly: Float, _ lz: Float) -> SIMD3<Float> {
+                let v = rotM * SIMD4<Float>(lx, ly, lz, 0)
+                return podP + SIMD3(v.x, v.y, v.z)
+            }
+            let r: Float = 0.0389 // fits tightly under dark gasket & chrome bezel lip!
+            let zGlass: Float = 0.0012
+            let segs = 32
+            let nV = rotM * SIMD4<Float>(0, 0, -1, 0)
+            let n = simd_normalize(SIMD3<Float>(nV.x, nV.y, nV.z))
+            let c = mp(0, 0, zGlass)
             let uvC = SIMD2<Float>(0.5, 0.5)
             for i in 0..<segs {
                 let a0 = Float(i) / Float(segs) * 2 * .pi
                 let a1 = Float(i + 1) / Float(segs) * 2 * .pi
                 let x0 = cos(a0) * r, y0 = sin(a0) * r
                 let x1 = cos(a1) * r, y1 = sin(a1) * r
-                let p0 = podP + SIMD3(x0, y0, 0)
-                let p1 = podP + SIMD3(x1, y1, 0)
+                let p0 = mp(x0, y0, zGlass)
+                let p1 = mp(x1, y1, zGlass)
                 // Flipped U so driver's right (+X) shows right side of rear-view camera (-camRight -> u=0)
                 let uv0 = SIMD2<Float>(0.5 - 0.5 * (x0 / r), 0.5 - 0.5 * (y0 / r))
                 let uv1 = SIMD2<Float>(0.5 - 0.5 * (x1 / r), 0.5 - 0.5 * (y1 / r))
-                mb.tri(podP, p1, p0, n0: n, n1: n, n2: n, col: SIMD4(1, 1, 1, 1), mat: MatID.metal, uv0: uvC, uv1: uv1, uv2: uv0)
+                mb.tri(c, p1, p0, n0: n, n1: n, n2: n, col: SIMD4(1, 1, 1, 1), mat: MatID.metal, uv0: uvC, uv1: uv1, uv2: uv0)
             }
             return mb.build(device: device)!
         }

@@ -415,9 +415,11 @@ fragment float4 mirror_frag(MirrorOut in [[stage_in]], texture2d<float> mirrorTe
     float2 d = in.uv - float2(0.5, 0.5);
     float r = length(d) * 2.0;
     float3 refl = mirrorTex.sample(s, in.uv).rgb;
-    // Slight silvered 1965 glass tint + faint curved bezel rim vignette
-    float rim = smoothstep(0.78, 1.0, r);
-    float3 col = mix(refl * float3(0.94, 0.97, 1.00), float3(0.18, 0.20, 0.22), rim * 0.55);
+    // Crisp flat 1965 silvered glass reflection + razor-thin bezel shadow right at the rim
+    float rimShadow = smoothstep(0.91, 1.0, r);
+    float sheen = smoothstep(0.0, 0.08, 0.25 - (in.uv.x * 0.55 + in.uv.y * 0.45)) * 0.06;
+    float3 col = refl * float3(0.95, 0.98, 1.00) + sheen;
+    col = mix(col, float3(0.07, 0.08, 0.09), rimShadow * 0.55);
     return float4(col, 1.0);
 }
 

@@ -127,13 +127,13 @@ final class MetalRenderer {
         sd.storageMode = .private
         shadowTex = dev.makeTexture(descriptor: sd)!
 
-        // Live rear-view bullet mirror render targets (256x256 each — fast & razor-sharp!)
-        let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 256, height: 256, mipmapped: false)
+        // Live rear-view bullet mirror render targets (384x384 each — crisp & fast!)
+        let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 384, height: 384, mipmapped: false)
         md.usage = [.renderTarget, .shaderRead]
         md.storageMode = .private
         mirrorLeftTex = dev.makeTexture(descriptor: md)!
         mirrorRightTex = dev.makeTexture(descriptor: md)!
-        let mdd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: 256, height: 256, mipmapped: false)
+        let mdd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: 384, height: 384, mipmapped: false)
         mdd.usage = [.renderTarget]
         mdd.storageMode = .private
         mirrorDepthTex = dev.makeTexture(descriptor: mdd)!
