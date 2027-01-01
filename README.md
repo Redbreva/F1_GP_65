@@ -7,11 +7,13 @@ It uses [BBC_Revs](https://github.com/Redbreva/BBC_Revs) as its structural start
 - **Pure floating-point 1965 Lotus 33 physics** (120 Hz fixed substep, **zero aerodynamic downforce**, slim monocoque quadratic drag, Dunlop R6 bias-ply progressive four-wheel drift, longitudinal load transfer, clutch slip & stall).
 - **Coventry Climax FWMV Mk VI** 1.5-litre 4-valve 90° flat-plane V8 (~212 bhp @ 10,300 rpm, ~161 Nm @ 8,900 rpm, ~158 mph top speed).
 - **Procedural V8 exhaust audio** (`V8PulseEngine`): eight cylinders firing into un-silenced open megaphone pipes with overrun crackle, starter motor, and stereo Doppler-shifted rival V8s.
-- **Four period-accurate 1962–1965 British circuits** — stored as self-contained real-metric JSON (`Silverstone`, `Brands Hatch`, `Oulton Park`, `Snetterton`). Zero Acornsoft files or first-run downloads required.
+- **Five British circuits (four Revs-era + clean-room `Silverstone 65`)** — stored as self-contained real-metric JSON (`Silverstone`, `Silverstone 65`, `Brands Hatch`, `Oulton Park`, `Snetterton`). Zero Acornsoft files or first-run downloads required.
 - **20-car fictional 1965 grid** across six period team liveries.
-- **Real-time Apple Metal 3D PBR renderer** (`MTKView`): Cook-Torrance microfacet lighting with clearcoat lacquer, 2048×2048 PCF soft directional shadows, Rayleigh/Mie golden-hour sky dome with layered clouds, procedural asphalt aggregate and rubber racing grooves, aerial perspective haze, ACES tone mapping, live rotating/steering 3D front wheels & walnut wheel, multi-cluster 3D British trees, grandstands, hay bales, period hoardings, starting gantry, and live 3D showroom menus.
-- **Centred Lotus 33 dashboard binnacle:** Smiths speedometer, tachometer, large ivory gear badge, RPM shift bar, shift-light jewel, engine/brake lamps, plus a **Practice-only `GRIP` warning light** (amber approaching the limit of mechanical grip, red at/over the limit; hidden in Qualifying and Race).
+- **Real-time Apple Metal 3D PBR renderer** (`MTKView`): Cook-Torrance microfacet lighting with clearcoat lacquer, 2048×2048 PCF soft directional shadows, Rayleigh/Mie golden-hour sky dome with layered clouds, procedural asphalt aggregate and rubber racing grooves, aerial perspective haze, ACES tone mapping, live rotating/steering 3D front wheels, solid further-back 3-rail catch fence (`15 m`), solid realistic British oaks/elms and Scots pines (`≥ 12.2 m` off-track), grandstands, 1965 open-bay brick pit garages, hay bales, period hoardings, starting gantry, and live 3D showroom menus.
+- **Authentic Lotus 33 cockpit & binnacle:** Low reclined bathtub viewpoint, enclosed British Racing Green monocoque side coamings with riveted alloy inner walls, curved translucent Perspex wrap-around windscreen, bolted chrome bullet mirrors, oxblood leather 3-spoke steering wheel in front of the curved crackle-black dash, front-and-centre Smiths tachometer rotated so the **10,200 rpm** redline points straight up at **12 o'clock**, Smiths speedometer, ivory gear badge, Dymo-labelled lamps/toggles (`OIL`, `IGN`, `SHIFT`, `BRK`, `PUMP`), and a **Practice-only skid-icon `GRIP` warning bulb**. The dash and wheel bounce rigidly with the 3D car over kerbs, grass, and impacts.
+- **DualSense / Xbox controller rumble:** Overlapping one-shot CoreHaptics pulses for amber/red G-force grip warnings (synced to the `GRIP` skid bulb), rhythmic kerb chatter, grass bumps, and solid fence/tree impacts.
 - **Toggleable camera (`V`):** Switch live between low reclined **Cockpit View** and elevated **3D Chase Cam**.
+- **PDF User Guide:** See [F1_GP_65_UserGuide.pdf](F1_GP_65_UserGuide.pdf) (built from `docs/guide/F1_GP_65_UserGuide.md`).
 
 ---
 
@@ -19,12 +21,13 @@ It uses [BBC_Revs](https://github.com/Redbreva/BBC_Revs) as its structural start
 
 | Circuit | Length | 1.5 L F1 History | Recommended Setup (FD / BB / ARB) |
 |---|---|---|---|
-| **Silverstone** | 4.73 km | 1963 & 1965 British GP (Lotus 33 pole `1:30.8` in 1965) | `27 / 25 / 19` |
+| **Silverstone** | 4.73 km | Classic Revs layout for comparison | `27 / 25 / 19` |
+| **Silverstone 65** | 4.71 km | Clean-room 1965 RAF perimeter (OSM ODbL), 18 grandstands & 4 pit garages | `27 / 25 / 19` |
 | **Brands Hatch** | 4.21 km | 1964 British GP (Lotus 25 pole `1:38.1` in 1964) | `18 / 24 / 21` |
 | **Oulton Park** | 3.77 km | 1963 International Gold Cup (won by Lotus 25) | `19 / 23 / 20` |
 | **Snetterton** | 3.16 km | 1963 Lombank Trophy | `24 / 24 / 19` |
 
-*(The 1984 Nürburgring GP-Strecke and post-1977 Donington Park from Revs are deliberately excluded.)*
+*(`Silverstone 65` is generated independently by `tools/build_silverstone65.py` from OpenStreetMap data © OpenStreetMap contributors, ODbL. The 1984 Nürburgring GP-Strecke and post-1977 Donington Park from Revs are deliberately excluded.)*
 
 ---
 
@@ -89,6 +92,7 @@ Adjusts the relative roll stiffness (and therefore lateral mechanical grip split
 | Steer | `L` `;` or `←` `→` (hold `Space` for full lock) | Left stick |
 | Gear up / down | `Q` / `Tab` | `R1`/`RB` or `Circle`/`B` (up), `L1`/`LB` or `Square`/`X` (down) |
 | Starter motor | `T` (hold ~0.7 s to catch) | `Y` / `Triangle` |
+| Camera view | `V` (Cockpit / Chase) | — |
 | Pause | `F2` or `P` | `Options` / `Menu` (`Cross`/`A` resumes) |
 | Sound on / off | `F3` | — |
 | Pit setup (3 sliders) | `F4` (or `Esc`) | D-pad / stick (`Y`/`Triangle` resets to recommended) |
