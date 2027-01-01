@@ -17,6 +17,11 @@ struct FrameUniforms {
     var camFwd: SIMD4<Float>
     var camRight: SIMD4<Float>
     var camUp: SIMD4<Float>
+    var skyZenith: SIMD4<Float>
+    var skyMid: SIMD4<Float>
+    var skyHorizon: SIMD4<Float>
+    var cloudLit: SIMD4<Float>
+    var cloudShade: SIMD4<Float>
 }
 
 struct DrawUniforms {
@@ -39,10 +44,14 @@ final class MetalRenderer {
     private let shadowPipe: MTLRenderPipelineState
     private let pbrPipe: MTLRenderPipelineState
     private let pbrAlphaPipe: MTLRenderPipelineState
+    private let mirrorPipe: MTLRenderPipelineState
     private let hudPipe: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let depthReadOnly: MTLDepthStencilState
     private let shadowTex: MTLTexture
+    private let mirrorLeftTex: MTLTexture
+    private let mirrorRightTex: MTLTexture
+    private let mirrorDepthTex: MTLTexture
     private var hudTex: MTLTexture?
     private var lampSphere: GPUMesh
 
@@ -100,6 +109,7 @@ final class MetalRenderer {
         shadowPipe = makePipe(vert: "shadow_vert", frag: nil, pixelFmt: .invalid, depthFmt: .depth32Float, vertexDesc: vd)
         pbrPipe = makePipe(vert: "pbr_vert", frag: "pbr_frag", vertexDesc: vd)
         pbrAlphaPipe = makePipe(vert: "pbr_vert", frag: "pbr_frag", blend: true, vertexDesc: vd)
+        mirrorPipe = makePipe(vert: "mirror_vert", frag: "mirror_frag", vertexDesc: vd)
         hudPipe = makePipe(vert: "hud_vert", frag: "hud_frag", blend: true)
 
         let dd = MTLDepthStencilDescriptor()
@@ -117,6 +127,17 @@ final class MetalRenderer {
         sd.storageMode = .private
         shadowTex = dev.makeTexture(descriptor: sd)!
 
+        // Live rear-view bullet mirror render targets (256x256 each — fast & razor-sharp!)
+        let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 256, height: 256, mipmapped: false)
+        md.usage = [.renderTarget, .shaderRead]
+        md.storageMode = .private
+        mirrorLeftTex = dev.makeTexture(descriptor: md)!
+        mirrorRightTex = dev.makeTexture(descriptor: md)!
+        let mdd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: 256, height: 256, mipmapped: false)
+        mdd.usage = [.renderTarget]
+        mdd.storageMode = .private
+        mirrorDepthTex = dev.makeTexture(descriptor: mdd)!
+
         carMeshes = Lotus33Meshes.build(device: dev)
         let lb = MeshBuilder()
         lb.ellipsoid(center: .zero, radii: SIMD3(0.24, 0.24, 0.16), stacks: 6, slices: 10, col: SIMD4(1, 1, 1, 1), mat: MatID.bale)
@@ -125,7 +146,8 @@ final class MetalRenderer {
 
     private func trackMesh(for sim: GameSim) -> Track3DMeshes {
         if let m = trackCache[sim.trackID] { return m }
-        let built = Track3DMeshes.build(device: device, track: sim.track, racingLine: sim.racingLine)
+        let theme = CircuitVisualTheme.forTrack(sim.trackID)
+        let built = Track3DMeshes.build(device: device, track: sim.track, racingLine: sim.racingLine, theme: theme)
         trackCache[sim.trackID] = built
         return built
     }
@@ -140,13 +162,14 @@ final class MetalRenderer {
             showroomOrbit += Float(dt * 0.26)
         }
 
+        let theme = CircuitVisualTheme.forTrack(sim.trackID)
         let tm = trackMesh(for: sim)
         let aspect = Float(width) / Float(max(1, height))
         let isShowroom = (sim.screen != .racing)
         let isCockpit = (!isShowroom && cameraMode == .cockpit)
 
-        // Camera & target setup
-        let sunDir = simd_normalize(SIMD3<Float>(0.58, 0.42, -0.68))
+        // Camera & per-circuit sun direction
+        let sunDir = theme.sunDir
         let eye: SIMD3<Float>
         let targetPt: SIMD3<Float>
         let fovY: Float
@@ -225,12 +248,17 @@ final class MetalRenderer {
             lightViewProj: lightProj * lightView,
             camPos: SIMD4(eye, Float(now)),
             sunDir: SIMD4(sunDir, Float(min(1.0, p.speedMPH / 155.0))),
-            sunColor: SIMD4(2.15, 1.88, 1.48, 0.0023), // warm golden-hour British afternoon sun + haze density
-            fogColor: SIMD4(0.68, 0.71, 0.70, Float(min(1.0, p.fenceCrashTimer / 1.5))),
+            sunColor: SIMD4(theme.sunColor, theme.hazeDensity),
+            fogColor: SIMD4(theme.fogColor, Float(min(1.0, p.fenceCrashTimer / 1.5))),
             lightState: SIMD4(elapsedLights, aspect, tan(fovY * 0.5), isCockpit ? 1 : 0),
             camFwd: SIMD4(camFwd, 0),
             camRight: SIMD4(camRight, 0),
-            camUp: SIMD4(camUp, 0)
+            camUp: SIMD4(camUp, 0),
+            skyZenith: SIMD4(theme.skyZenith, theme.cloudCover),
+            skyMid: SIMD4(theme.skyMid, 0),
+            skyHorizon: SIMD4(theme.skyHorizon, 0),
+            cloudLit: SIMD4(theme.cloudLit, 0),
+            cloudShade: SIMD4(theme.cloudShade, 0)
         )
 
         // Helper to draw a complete 3D car (chassis + stripe + wishbones/V8 + 4 spinning/steering wheels + optional cockpit steering wheel/driver)
@@ -317,6 +345,72 @@ final class MetalRenderer {
             sEnc.endEncoding()
         }
 
+        // 1b. Live Rear-View Bullet Mirror Render Passes (cockpit view only — ultra-fast 256x256 per side!)
+        if isCockpit {
+            let cy = cos(Float(p.yaw)), sy = sin(Float(p.yaw))
+            let fwd = SIMD3<Float>(sy, 0, cy)
+            let right = SIMD3<Float>(cy, 0, -sy)
+            let carPos = SIMD3<Float>(Float(p.x), Float(p.y), Float(p.z))
+            let mirrorConfigs: [(MTLTexture, Float)] = [
+                (mirrorLeftTex, -1.0),
+                (mirrorRightTex, 1.0),
+            ]
+            var identM = DrawUniforms(model: M4.identity, tint: .zero, params: .zero)
+            for (mTex, side) in mirrorConfigs {
+                let mEye = carPos + right * (side * 0.39) + fwd * 0.35 + SIMD3(0, 0.67, 0)
+                let mDir = simd_normalize(-fwd + right * (side * 0.14) + SIMD3(0, 0.02, 0))
+                let mTarget = mEye + mDir * 30.0
+                let mView = M4.lookAtLH(eye: mEye, target: mTarget)
+                let mFov: Float = 0.72
+                let mProj = M4.perspectiveLH(fovY: mFov, aspect: 1.0, near: 0.25, far: 720.0)
+                let mRight = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), mDir))
+                let mUp = simd_cross(mDir, mRight)
+                var mFrame = frameU
+                mFrame.viewProj = mProj * mView
+                mFrame.camPos = SIMD4(mEye, Float(now))
+                mFrame.lightState = SIMD4(elapsedLights, 1.0, tan(mFov * 0.5), 0)
+                mFrame.camFwd = SIMD4(mDir, 0)
+                mFrame.camRight = SIMD4(mRight, 0)
+                mFrame.camUp = SIMD4(mUp, 0)
+
+                let mpD = MTLRenderPassDescriptor()
+                mpD.colorAttachments[0].texture = mTex
+                mpD.colorAttachments[0].loadAction = .clear
+                mpD.colorAttachments[0].storeAction = .store
+                mpD.colorAttachments[0].clearColor = MTLClearColorMake(Double(theme.fogColor.x), Double(theme.fogColor.y), Double(theme.fogColor.z), 1)
+                mpD.depthAttachment.texture = mirrorDepthTex
+                mpD.depthAttachment.loadAction = .clear
+                mpD.depthAttachment.storeAction = .dontCare
+                mpD.depthAttachment.clearDepth = 1.0
+
+                guard let mEnc = cmd.makeRenderCommandEncoder(descriptor: mpD) else { continue }
+                mEnc.setRenderPipelineState(skyPipe)
+                mEnc.setDepthStencilState(depthReadOnly)
+                mEnc.setFragmentBytes(&mFrame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+                mEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+
+                mEnc.setRenderPipelineState(pbrPipe)
+                mEnc.setDepthStencilState(depthState)
+                mEnc.setVertexBytes(&mFrame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                mEnc.setFragmentBytes(&mFrame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                mEnc.setFragmentTexture(shadowTex, index: 0)
+                for m in [tm.roadAndTerrain, tm.propsAndTrees, tm.gantryFrame] {
+                    mEnc.setVertexBuffer(m.buffer, offset: 0, index: 0)
+                    mEnc.setVertexBytes(&identM, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                    mEnc.setFragmentBytes(&identM, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+                    mEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: m.vertexCount)
+                }
+                for r in sim.rivals where !r.retired {
+                    if hypot(r.x - Double(mEye.x), r.z - Double(mEye.z)) > 360 { continue }
+                    drawCar(enc: mEnc, pos: SIMD3(Float(r.x), Float(r.y), Float(r.z)),
+                            yaw: Float(r.yaw), pitch: 0, roll: 0,
+                            livery: r.profile.livery, steerAngle: 0, spin: wheelSpin * 0.9,
+                            wheelVisualSteer: 0, hideDriver: false, showCockpitWheel: false, isShadow: false)
+                }
+                mEnc.endEncoding()
+            }
+        }
+
         // 2. Main PBR + Sky Pass
         let mpDesc = MTLRenderPassDescriptor()
         mpDesc.colorAttachments[0].texture = target
@@ -389,6 +483,21 @@ final class MetalRenderer {
                         livery: r.profile.livery, steerAngle: 0, spin: wheelSpin * 0.9,
                         wheelVisualSteer: 0, hideDriver: false, showCockpitWheel: false, isShadow: false)
             }
+        }
+
+        // Live rear-view glass lenses inside both chrome bullet mirror pods (cockpit view!)
+        if isCockpit {
+            enc.setRenderPipelineState(mirrorPipe)
+            enc.setDepthStencilState(depthState)
+            var mu = DrawUniforms(model: M4.modelMatrix(pos: SIMD3(Float(p.x), Float(p.y), Float(p.z)), yaw: Float(p.yaw), pitch: Float(p.pitch), roll: Float(p.roll)), tint: .zero, params: .zero)
+            enc.setVertexBytes(&frameU, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.setVertexBytes(&mu, length: MemoryLayout<DrawUniforms>.stride, index: 2)
+            enc.setFragmentTexture(mirrorLeftTex, index: 0)
+            enc.setVertexBuffer(carMeshes.mirrorGlassLeft.buffer, offset: 0, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.mirrorGlassLeft.vertexCount)
+            enc.setFragmentTexture(mirrorRightTex, index: 0)
+            enc.setVertexBuffer(carMeshes.mirrorGlassRight.buffer, offset: 0, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: carMeshes.mirrorGlassRight.vertexCount)
         }
 
         // Practice-only translucent Racing Line ribbon + Lotus 33 curved Perspex windscreens
@@ -898,17 +1007,16 @@ final class MetalRenderer {
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
             drawString(ctx, "SELECT CIRCUIT", x: w * 0.5 - 135, y: 36, size: 38, bold: true, color: gold)
             let ids = TrackID.allCases
-            let gap: CGFloat = 18
-            let cols = ids.count > 6 ? 4 : (ids.count > 4 ? 3 : 2)
+            let gap: CGFloat = 22
+            let cols = 2
             let rows = (ids.count + cols - 1) / cols
-            let cw: CGFloat = min(340, (w - 72 - CGFloat(cols - 1) * gap) / CGFloat(cols))
-            let ch: CGFloat = min(230, (h - 196 - CGFloat(rows - 1) * gap) / CGFloat(rows))
-            let sy: CGFloat = 108
+            let cw: CGFloat = min(500, (w - 110 - CGFloat(cols - 1) * gap) / CGFloat(cols))
+            let ch: CGFloat = min(240, (h - 196 - CGFloat(rows - 1) * gap) / CGFloat(rows))
+            let sy: CGFloat = 104
             for (i, id) in ids.enumerated() {
                 let row = i / cols
                 let col = i % cols
-                let itemsInRow = (row == rows - 1) ? (ids.count - row * cols) : cols
-                let rowW = CGFloat(itemsInRow) * cw + CGFloat(itemsInRow - 1) * gap
+                let rowW = CGFloat(cols) * cw + CGFloat(cols - 1) * gap
                 let x = (w - rowW) * 0.5 + CGFloat(col) * (cw + gap)
                 let y = sy + CGFloat(row) * (ch + gap)
                 let td = TrackData.load(id)
@@ -918,29 +1026,26 @@ final class MetalRenderer {
                 ctx.addPath(cp); ctx.fillPath()
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.7))
                 ctx.setLineWidth(sel ? 3 : 1.2); ctx.addPath(cp); ctx.strokePath()
-                let titleSz: CGFloat = cw < 305 ? 16.5 : 18.5
-                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 14, y: y + 14, size: titleSz, bold: true, color: sel ? gold : cream)
+                drawString(ctx, "\(i + 1). \(td.name.uppercased())", x: x + 18, y: y + 18, size: 22, bold: true, color: sel ? gold : cream)
                 let cleanEvt = td.event.replacingOccurrences(of: " (Clean-Room)", with: "")
-                drawString(ctx, cleanEvt, x: x + 14, y: y + 40, size: 11.5, bold: true, color: sage)
-                let isCleanRoom = td.eraNote.contains("OSM") || td.event.contains("Clean-Room")
-                let srcBadge = isCleanRoom ? "Clean-Room OSM" : "Original Revs"
-                drawString(ctx, String(format: "%.2f km · %.1f m · %@", td.lengthMetres / 1000, td.roadWidthMetres, srcBadge), x: x + 14, y: y + 58, size: 11, bold: false, color: cream)
-                // Outline preview cleanly centred below metadata
-                let mapH = max(56, ch - 118)
-                let mapW = cw - 36
-                let sc = min(mapW / CGFloat(max(1, td.maxX - td.minX)), mapH / CGFloat(max(1, td.maxZ - td.minZ)))
-                let ox = x + cw * 0.5 - CGFloat(td.minX + td.maxX) * 0.5 * sc
-                let oy = y + 84 + mapH * 0.5 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
+                drawString(ctx, cleanEvt, x: x + 18, y: y + 48, size: 13.5, bold: true, color: sage)
+                drawString(ctx, String(format: "%.2f km · %.1f m wide · Clean-Room OSM", td.lengthMetres / 1000, td.roadWidthMetres), x: x + 18, y: y + 70, size: 12.5, bold: false, color: cream)
+                let shortNote = td.eraNote.replacingOccurrences(of: " (OSM ODbL)", with: "")
+                drawString(ctx, shortNote, x: x + 18, y: y + ch - 30, size: 11.5, bold: false, color: cream)
+                // Crisp track outline preview on right side of card
+                let mapBoxW = min(170, cw * 0.36)
+                let mapBoxH = ch - 76
+                let sc = min((mapBoxW - 18) / CGFloat(max(1, td.maxX - td.minX)), (mapBoxH - 18) / CGFloat(max(1, td.maxZ - td.minZ)))
+                let ox = x + cw - mapBoxW * 0.5 - 12 - CGFloat(td.minX + td.maxX) * 0.5 * sc
+                let oy = y + 38 + mapBoxH * 0.5 + CGFloat(td.minZ + td.maxZ) * 0.5 * sc
                 ctx.setStrokeColor(sel ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1) : CGColor(red: 0.72, green: 0.78, blue: 0.74, alpha: 0.9))
-                ctx.setLineWidth(2.2)
+                ctx.setLineWidth(2.6)
                 for k in stride(from: 0, to: td.count, by: 4) {
                     let pt = td.points[k]
                     let p = CGPoint(x: ox + CGFloat(pt.x) * sc, y: oy - CGFloat(pt.z) * sc)
                     if k == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
                 }
                 ctx.closePath(); ctx.strokePath()
-                let shortNote = td.eraNote.count > 44 ? String(td.eraNote.prefix(42)) + "…" : td.eraNote
-                drawString(ctx, shortNote, x: x + 14, y: y + ch - 26, size: 10.2, bold: false, color: cream)
             }
             drawString(ctx, "1–\(ids.count) / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 46, size: 14, bold: true, color: cream)
 

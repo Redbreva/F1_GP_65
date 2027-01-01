@@ -22,11 +22,16 @@ struct FrameUniforms {
     float4   camPos;     // xyz, w = time
     float4   sunDir;     // xyz (pointing toward sun), w = speedFrac
     float4   sunColor;   // rgb, w = hazeDensity
-    float4   fogColor;   // rgb, w = crashAmount
-    float4   lightState; // x = startingLightsElapsed, y = aspect, z = fovTanHalf, w = isCockpit
-    float4   camFwd;     // xyz
-    float4   camRight;   // xyz
-    float4   camUp;      // xyz
+    float4   fogColor;    // rgb, w = crashAmount
+    float4   lightState;  // x = startingLightsElapsed, y = aspect, z = fovTanHalf, w = isCockpit
+    float4   camFwd;      // xyz
+    float4   camRight;    // xyz
+    float4   camUp;       // xyz
+    float4   skyZenith;   // rgb, w = cloudCover
+    float4   skyMid;      // rgb
+    float4   skyHorizon;  // rgb
+    float4   cloudLit;    // rgb
+    float4   cloudShade;  // rgb
 };
 
 struct DrawUniforms {
@@ -95,19 +100,19 @@ fragment float4 sky_frag(SkyOut in [[stage_in]], constant FrameUniforms &f [[buf
     float3 sunD = normalize(f.sunDir.xyz);
     float up = clamp(dir.y, 0.0, 1.0);
 
-    // Rich golden-hour British sky gradient
-    float3 zenith = float3(0.08, 0.21, 0.48);
-    float3 midSky = float3(0.28, 0.49, 0.74);
-    float3 horizon = float3(0.84, 0.80, 0.72);
+    // Per-circuit British sky gradient
+    float3 zenith = f.skyZenith.rgb;
+    float3 midSky = f.skyMid.rgb;
+    float3 horizon = f.skyHorizon.rgb;
     float3 sky = mix(horizon, midSky, pow(up, 0.42));
     sky = mix(sky, zenith, pow(up, 1.35));
 
     // Warm horizon scatter toward the sun
     float sunDot = max(dot(dir, sunD), 0.0);
-    sky += float3(1.0, 0.68, 0.34) * pow(sunDot, 5.0) * 0.42 * (1.0 - up * 0.65);
+    sky += f.sunColor.rgb * 0.22 * pow(sunDot, 5.0) * (1.0 - up * 0.65);
     // Mie halo + solar disc
-    sky += float3(1.0, 0.88, 0.66) * pow(sunDot, 96.0) * 1.4;
-    sky += float3(4.5, 3.8, 2.7) * smoothstep(0.9992, 0.99985, sunDot);
+    sky += f.sunColor.rgb * 0.68 * pow(sunDot, 96.0);
+    sky += f.sunColor.rgb * 2.1 * smoothstep(0.9992, 0.99985, sunDot);
 
     // Soft layered British cumulus/cirrus clouds
     if (dir.y > 0.025) {
@@ -115,13 +120,14 @@ fragment float4 sky_frag(SkyOut in [[stage_in]], constant FrameUniforms &f [[buf
         uv += float2(f.camPos.w * 0.004, f.camPos.w * 0.002);
         float c1 = fbm(uv);
         float c2 = fbm(uv * 2.4 + float2(4.2, -1.7));
-        float cloud = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
+        float cloudThreshold = mix(0.60, 0.34, clamp(f.skyZenith.w, 0.0, 1.0));
+        float cloud = smoothstep(cloudThreshold, cloudThreshold + 0.32, c1 * 0.72 + c2 * 0.28);
         float horizonFade = smoothstep(0.025, 0.20, dir.y);
-        float3 cloudLit = float3(1.02, 0.95, 0.86) + float3(0.35, 0.22, 0.10) * pow(sunDot, 4.0);
-        float3 cloudShade = float3(0.46, 0.52, 0.62);
+        float3 cLit = f.cloudLit.rgb + f.sunColor.rgb * 0.16 * pow(sunDot, 4.0);
+        float3 cShade = f.cloudShade.rgb;
         float shadeMix = smoothstep(0.35, 0.80, c2);
-        float3 cCol = mix(cloudLit, cloudShade, shadeMix * 0.65);
-        sky = mix(sky, cCol, cloud * horizonFade * 0.82);
+        float3 cCol = mix(cLit, cShade, shadeMix * 0.65);
+        sky = mix(sky, cCol, cloud * horizonFade * clamp(f.skyZenith.w, 0.2, 0.94));
     }
 
     // Subtle below-horizon ground haze
@@ -383,6 +389,36 @@ fragment float4 pbr_frag(
     // Subtle filmic vignette
     color = acesFilm(color * 1.12);
     return float4(color, alpha);
+}
+
+// MARK: - Live Rear-View Bullet Mirror Lens
+
+struct MirrorOut {
+    float4 pos [[position]];
+    float2 uv;
+};
+
+vertex MirrorOut mirror_vert(
+    VertexIn v [[stage_in]],
+    constant FrameUniforms &f [[buffer(1)]],
+    constant DrawUniforms &d [[buffer(2)]]
+) {
+    float4 wp = d.model * float4(v.position.xyz, 1.0);
+    MirrorOut o;
+    o.pos = f.viewProj * wp;
+    o.uv = v.extra.xy;
+    return o;
+}
+
+fragment float4 mirror_frag(MirrorOut in [[stage_in]], texture2d<float> mirrorTex [[texture(0)]]) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 d = in.uv - float2(0.5, 0.5);
+    float r = length(d) * 2.0;
+    float3 refl = mirrorTex.sample(s, in.uv).rgb;
+    // Slight silvered 1965 glass tint + faint curved bezel rim vignette
+    float rim = smoothstep(0.78, 1.0, r);
+    float3 col = mix(refl * float3(0.94, 0.97, 1.00), float3(0.18, 0.20, 0.22), rim * 0.55);
+    return float4(col, 1.0);
 }
 
 // MARK: - Fullscreen 2D HUD / Menu Composite

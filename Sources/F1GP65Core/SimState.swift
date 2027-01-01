@@ -544,13 +544,14 @@ public final class GameSim {
                 let overlapZ = minDistZ - abs(localZ)
                 let relSpeed = abs(player.vz - rivals[i].speed)
                 player.impactForce = max(player.impactForce, min(1.0, relSpeed / 14.0 + 0.18))
+                let clipScale = (!player.engineRunning && abs(player.vz) < 1.5) ? 0.35 : 1.0
                 if overlapX < overlapZ {
                     let pushDir = localX >= 0 ? -1.0 : 1.0
                     let push = overlapX * 0.55
                     player.x += pushDir * push * cosY
                     player.z -= pushDir * push * sinY
-                    player.vx += pushDir * 2.2
-                    player.yawRate += pushDir * 0.35
+                    player.vx += pushDir * 1.8 * clipScale
+                    player.yawRate += pushDir * 0.25 * clipScale
                     rivals[i].latOffset -= pushDir * push * 0.7
                 } else {
                     let pushDir = localZ >= 0 ? -1.0 : 1.0
@@ -560,7 +561,7 @@ public final class GameSim {
                     player.vz = avgSpeed * (localZ >= 0 ? 0.92 : 1.02)
                     rivals[i].speed = max(5.0, avgSpeed * (localZ >= 0 ? 1.03 : 0.90))
                     if relSpeed > 12.0 {
-                        player.yawRate += (localX >= 0 ? -1 : 1) * 1.1
+                        player.yawRate += (localX >= 0 ? -1 : 1) * 0.65 * clipScale
                     }
                 }
             }

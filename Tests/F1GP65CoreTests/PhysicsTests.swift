@@ -5,9 +5,9 @@ final class PhysicsTests: XCTestCase {
     func testPeriodTracksLoad() {
         XCTAssertEqual(TrackID.allCases, [
             .silverstone65,
-            .brandsHatch, .brandsHatch64,
-            .oultonPark, .oultonPark63,
-            .snetterton, .snetterton63,
+            .brandsHatch64,
+            .oultonPark63,
+            .snetterton63,
         ])
         for id in TrackID.allCases {
             let t = TrackData.load(id)
@@ -257,6 +257,35 @@ final class PhysicsTests: XCTestCase {
         let dYawDeg = abs(dYaw * 180.0 / .pi)
         XCTAssertEqual(s.gear, 2, "Stall must keep current gear selected")
         XCTAssertLessThan(dYawDeg, 1.0, "Stalled car must not spin on the spot when steering")
+    }
+
+    func testStalledFullLockClippedByRivalDoesNotKeepSpinning() {
+        let track = TrackData.load(.silverstone65)
+        var s = CarPhysicsState()
+        Lotus33Physics.place(&s, on: track, index: 0)
+        s.engineRunning = false // Stalled after a crash!
+        s.gear = 1              // Stopped
+        s.steerWheelAngle = Lotus33Physics.maxSteerAngle // Full right lock held!
+        s.visualSteerRatio = 1.0
+        // Simulate getting clipped sideways by a passing rival car
+        s.vx = 2.2
+        s.yawRate = 0.35
+        let startYaw = s.yaw
+        var inp = DriverInput()
+        inp.digitalSteer = false
+        inp.steer = 1.0 // Player is STILL holding full lock!
+        var rng: UInt32 = 9
+        for _ in 0..<(120 * 3) {
+            Lotus33Physics.step(&s, input: inp, setup: .standard, track: track, dt: 1.0 / 120.0, rng: &rng)
+        }
+        var dYaw = s.yaw - startYaw
+        while dYaw > .pi { dYaw -= 2 * .pi }
+        while dYaw < -.pi { dYaw += 2 * .pi }
+        let dYawDeg = abs(dYaw * 180.0 / .pi)
+        print(String(format: "Stalled+fullLock clipped by rival (3s): dYaw=%.2f deg, final yawRate=%.4f, vx=%.4f", dYawDeg, s.yawRate, s.vx))
+        XCTAssertLessThan(abs(s.yawRate), 0.01, "Clipped stalled car must stop rotating even on full lock")
+        XCTAssertLessThan(abs(s.vx), 0.01, "Sideways clip velocity must settle cleanly")
+        XCTAssertLessThan(dYawDeg, 5.0, "Brief shunt must not keep spinning the car around")
     }
 
     func testCrashResetsGearToNeutral() {

@@ -155,6 +155,148 @@ final class MeshBuilder {
 
 // MARK: - 1965 Lotus 33 3D Mesh Set
 
+/// Per-circuit visual identity: time-of-day lighting, sky mood, road/grass palette, fence style,
+/// tree palette/proportions, and period grandstand/pit-garage architecture.
+struct CircuitVisualTheme {
+    enum FenceStyle { case timberAirfield, greenMSV, whiteEstate, concreteSteel }
+    enum StandStyle { case classicBrick, brandsCantilever, oultonEstate, snettertonHangar }
+    enum TreeStyle { case balanced, denseWoodland, airyParkland, sparsePlain }
+
+    let sunDir: SIMD3<Float>
+    let sunColor: SIMD3<Float>
+    let hazeDensity: Float
+    let fogColor: SIMD3<Float>
+    let skyZenith: SIMD3<Float>
+    let skyMid: SIMD3<Float>
+    let skyHorizon: SIMD3<Float>
+    let cloudLit: SIMD3<Float>
+    let cloudShade: SIMD3<Float>
+    let cloudCover: Float
+
+    let roadCol: SIMD4<Float>
+    let vergeCol: SIMD4<Float>
+    let grassCol: SIMD4<Float>
+    let bankCol: SIMD4<Float>
+    let floorCol: SIMD4<Float>
+    let hillTintLow: SIMD4<Float>
+    let hillTintHigh: SIMD4<Float>
+    let kerbA: SIMD4<Float>
+    let kerbB: SIMD4<Float>
+
+    let fenceStyle: FenceStyle
+    let standStyle: StandStyle
+    let treeStyle: TreeStyle
+
+    static func forTrack(_ id: TrackID) -> CircuitVisualTheme {
+        switch id {
+        case .silverstone65:
+            // High-summer Northamptonshire RAF airfield: crisp bright daylight, weathered grey tarmac, brown timber
+            return CircuitVisualTheme(
+                sunDir: simd_normalize(SIMD3(0.45, 0.62, -0.64)),
+                sunColor: SIMD3(2.25, 2.08, 1.82),
+                hazeDensity: 0.0017,
+                fogColor: SIMD3(0.73, 0.78, 0.80),
+                skyZenith: SIMD3(0.07, 0.25, 0.58),
+                skyMid: SIMD3(0.28, 0.56, 0.84),
+                skyHorizon: SIMD3(0.84, 0.87, 0.86),
+                cloudLit: SIMD3(1.06, 1.04, 1.00),
+                cloudShade: SIMD3(0.54, 0.60, 0.68),
+                cloudCover: 0.72,
+                roadCol: SIMD4(0.25, 0.255, 0.268, 1),
+                vergeCol: SIMD4(0.48, 0.43, 0.31, 1),
+                grassCol: SIMD4(0.18, 0.36, 0.13, 1),
+                bankCol: SIMD4(0.15, 0.30, 0.11, 1),
+                floorCol: SIMD4(0.16, 0.32, 0.12, 1),
+                hillTintLow: SIMD4(0.15, 0.31, 0.11, 1),
+                hillTintHigh: SIMD4(0.20, 0.38, 0.14, 1),
+                kerbA: SIMD4(0.76, 0.16, 0.14, 1),
+                kerbB: SIMD4(0.92, 0.90, 0.84, 1),
+                fenceStyle: .timberAirfield,
+                standStyle: .classicBrick,
+                treeStyle: .balanced
+            )
+        case .brandsHatch64:
+            // Golden late-afternoon Kentish amphitheatre: low amber sun, rich emerald hills, green MSV barriers
+            return CircuitVisualTheme(
+                sunDir: simd_normalize(SIMD3(0.74, 0.27, -0.61)),
+                sunColor: SIMD3(2.45, 1.72, 1.15),
+                hazeDensity: 0.0022,
+                fogColor: SIMD3(0.74, 0.68, 0.58),
+                skyZenith: SIMD3(0.09, 0.18, 0.42),
+                skyMid: SIMD3(0.34, 0.44, 0.64),
+                skyHorizon: SIMD3(0.92, 0.74, 0.54),
+                cloudLit: SIMD3(1.10, 0.88, 0.66),
+                cloudShade: SIMD3(0.42, 0.44, 0.54),
+                cloudCover: 0.66,
+                roadCol: SIMD4(0.19, 0.195, 0.208, 1),
+                vergeCol: SIMD4(0.44, 0.35, 0.22, 1),
+                grassCol: SIMD4(0.13, 0.31, 0.09, 1),
+                bankCol: SIMD4(0.10, 0.24, 0.075, 1),
+                floorCol: SIMD4(0.11, 0.25, 0.08, 1),
+                hillTintLow: SIMD4(0.10, 0.24, 0.08, 1),
+                hillTintHigh: SIMD4(0.17, 0.35, 0.11, 1),
+                kerbA: SIMD4(0.80, 0.18, 0.12, 1),
+                kerbB: SIMD4(0.94, 0.90, 0.78, 1),
+                fenceStyle: .greenMSV,
+                standStyle: .brandsCantilever,
+                treeStyle: .denseWoodland
+            )
+        case .oultonPark63:
+            // Fresh crisp Cheshire morning: pale-gold low sun from left, gentle mist, white estate railings, red brick
+            return CircuitVisualTheme(
+                sunDir: simd_normalize(SIMD3(-0.62, 0.35, -0.70)),
+                sunColor: SIMD3(2.05, 1.98, 1.66),
+                hazeDensity: 0.0028,
+                fogColor: SIMD3(0.76, 0.81, 0.79),
+                skyZenith: SIMD3(0.12, 0.27, 0.50),
+                skyMid: SIMD3(0.36, 0.56, 0.74),
+                skyHorizon: SIMD3(0.86, 0.89, 0.84),
+                cloudLit: SIMD3(1.04, 1.01, 0.94),
+                cloudShade: SIMD3(0.56, 0.62, 0.66),
+                cloudCover: 0.58,
+                roadCol: SIMD4(0.18, 0.19, 0.20, 1),
+                vergeCol: SIMD4(0.38, 0.36, 0.24, 1),
+                grassCol: SIMD4(0.14, 0.38, 0.12, 1),
+                bankCol: SIMD4(0.11, 0.31, 0.10, 1),
+                floorCol: SIMD4(0.12, 0.33, 0.10, 1),
+                hillTintLow: SIMD4(0.11, 0.31, 0.10, 1),
+                hillTintHigh: SIMD4(0.19, 0.43, 0.15, 1),
+                kerbA: SIMD4(0.72, 0.14, 0.14, 1),
+                kerbB: SIMD4(0.95, 0.94, 0.88, 1),
+                fenceStyle: .whiteEstate,
+                standStyle: .oultonEstate,
+                treeStyle: .airyParkland
+            )
+        case .snetterton63:
+            // Brisk Norfolk RAF airfield: cooler silver-blue sky, wider haze, straw-gold verge, concrete & steel
+            return CircuitVisualTheme(
+                sunDir: simd_normalize(SIMD3(-0.36, 0.45, 0.82)),
+                sunColor: SIMD3(1.88, 1.94, 2.02),
+                hazeDensity: 0.0024,
+                fogColor: SIMD3(0.68, 0.73, 0.77),
+                skyZenith: SIMD3(0.14, 0.24, 0.38),
+                skyMid: SIMD3(0.36, 0.48, 0.60),
+                skyHorizon: SIMD3(0.76, 0.79, 0.81),
+                cloudLit: SIMD3(0.92, 0.94, 0.96),
+                cloudShade: SIMD3(0.42, 0.47, 0.54),
+                cloudCover: 0.86,
+                roadCol: SIMD4(0.28, 0.28, 0.285, 1),
+                vergeCol: SIMD4(0.56, 0.50, 0.33, 1),
+                grassCol: SIMD4(0.20, 0.32, 0.15, 1),
+                bankCol: SIMD4(0.17, 0.28, 0.13, 1),
+                floorCol: SIMD4(0.18, 0.29, 0.14, 1),
+                hillTintLow: SIMD4(0.17, 0.28, 0.13, 1),
+                hillTintHigh: SIMD4(0.24, 0.35, 0.17, 1),
+                kerbA: SIMD4(0.14, 0.14, 0.15, 1),
+                kerbB: SIMD4(0.92, 0.86, 0.28, 1),
+                fenceStyle: .concreteSteel,
+                standStyle: .snettertonHangar,
+                treeStyle: .sparsePlain
+            )
+        }
+    }
+}
+
 struct Lotus33Meshes {
     let bodyPaint: GPUMesh      // Tinted per team livery! (matID = 3)
     let bodyDetails: GPUMesh    // Wishbones, chrome roll hoop, V8 cam covers, brass trumpets, exhausts, mirrors, cockpit tub
@@ -164,6 +306,8 @@ struct Lotus33Meshes {
     let wheelRear: GPUMesh      // Wider 6.50-15 Dunlop R6 + alloy wobbly-web rim + spinner
     let steeringWheel: GPUMesh  // 3-spoke oxblood leather & alloy Lotus 33 wheel rotated live inside cockpit!
     let windscreen: GPUMesh     // Curved translucent wrap-around 1965 Perspex windscreen
+    let mirrorGlassLeft: GPUMesh  // Live rear-view glass disc facing driver (-Z) inside left chrome pod
+    let mirrorGlassRight: GPUMesh // Live rear-view glass disc facing driver (-Z) inside right chrome pod
 
     static func build(device: MTLDevice) -> Lotus33Meshes {
         // Coordinate convention: local +Z = forward (nose), +Y = up, +X = right
@@ -338,9 +482,30 @@ struct Lotus33Meshes {
             }
             // Rigid tapered chrome stalk rising cleanly from the mounting flange to the mirror housing
             detB.tube(from: baseP + SIMD3(0, 0.006, 0), to: podP, r0: 0.011, r1: 0.008, segs: 10, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.08)
-            // Streamlined chrome mirror pod + bright reflective glass disc facing driver (-Z)
+            // Streamlined chrome mirror pod (live glass lens rendered as separate textured mesh facing driver!)
             detB.ellipsoid(center: podP, radii: SIMD3(0.044, 0.042, 0.048), stacks: 8, slices: 14, col: chrome, mat: MatID.metal, metallic: 1.0, roughness: 0.06)
-            detB.tube(from: podP + SIMD3(0, 0, -0.040), to: podP + SIMD3(0, 0, -0.049), r0: 0.036, r1: 0.035, segs: 18, col: SIMD4(0.76, 0.84, 0.90, 1), mat: MatID.metal, metallic: 1.0, roughness: 0.04)
+        }
+        // Build dedicated left & right flat circular mirror lenses with horizontally flipped UVs
+        func makeMirrorDisc(side: Float) -> GPUMesh {
+            let mb = MeshBuilder()
+            let podP = SIMD3<Float>(side * 0.354, 0.648, 0.445)
+            let r: Float = 0.0365
+            let segs = 24
+            let n = SIMD3<Float>(0, 0, -1)
+            let uvC = SIMD2<Float>(0.5, 0.5)
+            for i in 0..<segs {
+                let a0 = Float(i) / Float(segs) * 2 * .pi
+                let a1 = Float(i + 1) / Float(segs) * 2 * .pi
+                let x0 = cos(a0) * r, y0 = sin(a0) * r
+                let x1 = cos(a1) * r, y1 = sin(a1) * r
+                let p0 = podP + SIMD3(x0, y0, 0)
+                let p1 = podP + SIMD3(x1, y1, 0)
+                // Flipped U so driver's right (+X) shows right side of rear-view camera (-camRight -> u=0)
+                let uv0 = SIMD2<Float>(0.5 - 0.5 * (x0 / r), 0.5 - 0.5 * (y0 / r))
+                let uv1 = SIMD2<Float>(0.5 - 0.5 * (x1 / r), 0.5 - 0.5 * (y1 / r))
+                mb.tri(podP, p1, p0, n0: n, n1: n, n2: n, col: SIMD4(1, 1, 1, 1), mat: MatID.metal, uv0: uvC, uv1: uv1, uv2: uv0)
+            }
+            return mb.build(device: device)!
         }
         // ZF gearbox
         detB.tube(from: SIMD3(0, 0.30, -1.24), to: SIMD3(0, 0.30, -1.72), r0: 0.125, r1: 0.105, segs: 14, col: alloy, mat: MatID.metal, metallic: 0.85, roughness: 0.30)
@@ -435,7 +600,9 @@ struct Lotus33Meshes {
             wheelFront: makeWheel(radius: 0.29, width: 0.165),
             wheelRear: makeWheel(radius: 0.315, width: 0.215),
             steeringWheel: swB.build(device: device)!,
-            windscreen: glassB.build(device: device)!
+            windscreen: glassB.build(device: device)!,
+            mirrorGlassLeft: makeMirrorDisc(side: -1),
+            mirrorGlassRight: makeMirrorDisc(side: 1)
         )
     }
 }
@@ -450,16 +617,16 @@ struct Track3DMeshes {
     let racingLineConservative: GPUMesh?
     let racingLineOptimised: GPUMesh?
 
-    static func build(device: MTLDevice, track: TrackData, racingLine: RacingLine) -> Track3DMeshes {
+    static func build(device: MTLDevice, track: TrackData, racingLine: RacingLine, theme: CircuitVisualTheme) -> Track3DMeshes {
         let rb = MeshBuilder()
         let n = track.count
         let hw = Float(track.halfWidth)
         let kw = Float(track.kerbWidthMetres)
-        let roadCol = SIMD4<Float>(0.21, 0.215, 0.228, 1)
-        let grassCol = SIMD4<Float>(0.16, 0.34, 0.12, 1)
-        let vergeCol = SIMD4<Float>(0.42, 0.37, 0.26, 1)
-        let curbRed = SIMD4<Float>(0.76, 0.16, 0.14, 1)
-        let curbWhite = SIMD4<Float>(0.90, 0.88, 0.81, 1)
+        let roadCol = theme.roadCol
+        let grassCol = theme.grassCol
+        let vergeCol = theme.vergeCol
+        let curbRed = theme.kerbA
+        let curbWhite = theme.kerbB
         // Compact flat trackside apron (just beyond the solid catch fence & tree line) so elevated ridges
         // NEVER cantilever horizontally across lower valleys as floating shelves!
         let apronWidth: Float = hw + Float(TrackData.fenceRunOff) + 3.0
@@ -530,7 +697,7 @@ struct Track3DMeshes {
             let rApron1 = c1 + r1 * apronWidth + outerDrop
             rb.quad(lApron0, lApron1, c1 - r1 * (hw + vw), c0 - r0 * (hw + vw), col: grassCol, mat: MatID.grass, roughness: 0.92)
             rb.quad(c0 + r0 * (hw + vw), c1 + r1 * (hw + vw), rApron1, rApron0, col: grassCol, mat: MatID.grass, roughness: 0.92)
-            let bankCol = SIMD4<Float>(0.13, 0.28, 0.10, 1)
+            let bankCol = theme.bankCol
             rb.quad(c0 - r0 * bankOut + bankDrop, c1 - r1 * bankOut + bankDrop, lApron1, lApron0, col: bankCol, mat: MatID.grass, roughness: 0.95)
             rb.quad(rApron0, rApron1, c1 + r1 * bankOut + bankDrop, c0 + r0 * bankOut + bankDrop, col: bankCol, mat: MatID.grass, roughness: 0.95)
         }
@@ -627,7 +794,7 @@ struct Track3DMeshes {
                 let n01 = vNorm(ix, iz + 1), n11 = vNorm(ix + 1, iz + 1)
                 let hAvg = (h00 + h10 + h01 + h11) * 0.25
                 let hFrac = max(0.0, min(1.0, (hAvg - minTY) / elevRange))
-                let fieldCol = SIMD4<Float>(0.13 + hFrac * 0.04, 0.29 + hFrac * 0.06, 0.10 + hFrac * 0.02, 1)
+                let fieldCol = theme.hillTintLow * (1.0 - hFrac) + theme.hillTintHigh * hFrac
                 rb.tri(p00, p01, p11, n0: n00, n1: n01, n2: n11, col: fieldCol, mat: MatID.grass, roughness: 0.94)
                 rb.tri(p00, p11, p10, n0: n00, n1: n11, n2: n10, col: fieldCol, mat: MatID.grass, roughness: 0.94)
             }
@@ -636,12 +803,24 @@ struct Track3DMeshes {
         let gSize: Float = 2000
         let baseFloorY = minTY - 2.2
         rb.quad(SIMD3(-gSize, baseFloorY, -gSize), SIMD3(-gSize, baseFloorY, gSize), SIMD3(gSize, baseFloorY, gSize), SIMD3(gSize, baseFloorY, -gSize),
-                col: SIMD4(0.13, 0.29, 0.10, 1), mat: MatID.grass, roughness: 0.95)
+                col: theme.floorCol, mat: MatID.grass, roughness: 0.95)
 
-        // Props, fence posts, hay bales, period hoardings, trees, grandstands
+        // Props, circuit-distinct fence posts, hay bales, period hoardings, trees, grandstands
         let pb = MeshBuilder()
-        let woodCol = SIMD4<Float>(0.38, 0.28, 0.18, 1)
-        let barkDark = SIMD4<Float>(0.26, 0.18, 0.12, 1)
+        let postCol: SIMD4<Float>
+        let railCol: SIMD4<Float>
+        let postMat: Float
+        switch theme.fenceStyle {
+        case .timberAirfield:
+            postCol = SIMD4(0.38, 0.28, 0.18, 1); railCol = postCol; postMat = MatID.building
+        case .greenMSV:
+            postCol = SIMD4(0.09, 0.26, 0.14, 1); railCol = SIMD4(0.12, 0.32, 0.17, 1); postMat = MatID.building
+        case .whiteEstate:
+            postCol = SIMD4(0.90, 0.89, 0.85, 1); railCol = SIMD4(0.92, 0.91, 0.87, 1); postMat = MatID.bale
+        case .concreteSteel:
+            postCol = SIMD4(0.56, 0.56, 0.54, 1); railCol = SIMD4(0.36, 0.38, 0.40, 1); postMat = MatID.metal
+        }
+        let barkDark: SIMD4<Float> = theme.treeStyle == .airyParkland ? SIMD4(0.34, 0.28, 0.22, 1) : SIMD4(0.24, 0.17, 0.11, 1)
         let pineBark = SIMD4<Float>(0.32, 0.19, 0.13, 1)
         let baleCol = SIMD4<Float>(0.76, 0.64, 0.32, 1)
         let postDist = hw + Float(TrackData.fenceRunOff)
@@ -656,11 +835,31 @@ struct Track3DMeshes {
             for side in [Float(-1), Float(1)] {
                 let base0 = c0 + r0 * (side * postDist)
                 let base1 = c1 + r1 * (side * postDist)
-                // Sturdier solid timber catch-fence posts + 3 horizontal rails
-                pb.box(center: base0 + SIMD3(0, 0.72, 0), half: SIMD3(0.11, 0.72, 0.11), col: woodCol, mat: MatID.building, roughness: 0.9)
-                pb.tube(from: base0 + SIMD3(0, 1.24, 0), to: base1 + SIMD3(0, 1.24, 0), r0: 0.062, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
-                pb.tube(from: base0 + SIMD3(0, 0.80, 0), to: base1 + SIMD3(0, 0.80, 0), r0: 0.060, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
-                pb.tube(from: base0 + SIMD3(0, 0.36, 0), to: base1 + SIMD3(0, 0.36, 0), r0: 0.060, segs: 5, col: woodCol, mat: MatID.building, roughness: 0.9, caps: false)
+                switch theme.fenceStyle {
+                case .timberAirfield:
+                    pb.box(center: base0 + SIMD3(0, 0.72, 0), half: SIMD3(0.11, 0.72, 0.11), col: postCol, mat: postMat, roughness: 0.9)
+                    pb.tube(from: base0 + SIMD3(0, 1.24, 0), to: base1 + SIMD3(0, 1.24, 0), r0: 0.062, segs: 5, col: railCol, mat: postMat, roughness: 0.9, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.80, 0), to: base1 + SIMD3(0, 0.80, 0), r0: 0.060, segs: 5, col: railCol, mat: postMat, roughness: 0.9, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.36, 0), to: base1 + SIMD3(0, 0.36, 0), r0: 0.060, segs: 5, col: railCol, mat: postMat, roughness: 0.9, caps: false)
+                case .greenMSV:
+                    // Taller forest-green amphitheatre posts with double rail + top safety bar
+                    pb.box(center: base0 + SIMD3(0, 0.85, 0), half: SIMD3(0.10, 0.85, 0.10), col: postCol, mat: postMat, roughness: 0.78)
+                    pb.tube(from: base0 + SIMD3(0, 1.48, 0), to: base1 + SIMD3(0, 1.48, 0), r0: 0.055, segs: 6, col: SIMD4(0.84, 0.85, 0.82, 1), mat: MatID.metal, metallic: 0.55, roughness: 0.45, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.96, 0), to: base1 + SIMD3(0, 0.96, 0), r0: 0.085, segs: 4, col: railCol, mat: postMat, roughness: 0.78, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.46, 0), to: base1 + SIMD3(0, 0.46, 0), r0: 0.085, segs: 4, col: railCol, mat: postMat, roughness: 0.78, caps: false)
+                case .whiteEstate:
+                    // Classic crisp white-painted Cheshire estate post-and-rail fence
+                    pb.box(center: base0 + SIMD3(0, 0.74, 0), half: SIMD3(0.10, 0.74, 0.10), col: postCol, mat: postMat, roughness: 0.72)
+                    pb.box(center: base0 + SIMD3(0, 1.49, 0), half: SIMD3(0.13, 0.05, 0.13), col: postCol, mat: postMat, roughness: 0.72)
+                    pb.tube(from: base0 + SIMD3(0, 1.20, 0), to: base1 + SIMD3(0, 1.20, 0), r0: 0.068, segs: 4, col: railCol, mat: postMat, roughness: 0.72, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.72, 0), to: base1 + SIMD3(0, 0.72, 0), r0: 0.065, segs: 4, col: railCol, mat: postMat, roughness: 0.72, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.30, 0), to: base1 + SIMD3(0, 0.30, 0), r0: 0.058, segs: 4, col: railCol, mat: postMat, roughness: 0.72, caps: false)
+                case .concreteSteel:
+                    // Airfield concrete posts + twin steel perimeter guard rails
+                    pb.box(center: base0 + SIMD3(0, 0.78, 0), half: SIMD3(0.12, 0.78, 0.12), col: postCol, mat: MatID.building, roughness: 0.88)
+                    pb.tube(from: base0 + SIMD3(0, 1.15, 0), to: base1 + SIMD3(0, 1.15, 0), r0: 0.075, segs: 6, col: railCol, mat: postMat, metallic: 0.65, roughness: 0.45, caps: false)
+                    pb.tube(from: base0 + SIMD3(0, 0.56, 0), to: base1 + SIMD3(0, 0.56, 0), r0: 0.095, segs: 4, col: SIMD4(0.68, 0.70, 0.72, 1), mat: postMat, metallic: 0.65, roughness: 0.42, caps: false)
+                }
             }
             // Iconic 1965 hay bales outside corners!
             if abs(p0.curvature) > 0.008 && (i % 8 == 0) {
@@ -680,7 +879,14 @@ struct Track3DMeshes {
         // Realistic multi-species 3D British countryside trees (EVERY tree in `track.trees` is rendered & solid!)
         // Ground every tree strictly to the apron / sloped bank / rolling hillside heightfield so no tree EVER hovers!
         for (idx, t) in track.trees.enumerated() {
-            let h = Float(max(6.2, min(17.5, t.height * 1.15)))
+            let treeHeightScale: Float
+            switch theme.treeStyle {
+            case .balanced: treeHeightScale = 1.15
+            case .denseWoodland: treeHeightScale = 1.32
+            case .airyParkland: treeHeightScale = 1.24
+            case .sparsePlain: treeHeightScale = 0.88
+            }
+            let h = Float(max(5.5, min(19.5, t.height * Double(treeHeightScale))))
             let txF = Float(t.x), tzF = Float(t.z)
             let terrY = sampleTerrainY(txF, tzF)
             let proj = track.project(x: t.x, z: t.z, hintIndex: nil)
@@ -704,40 +910,53 @@ struct Track3DMeshes {
                 base + SIMD3(x * cy - z * sy, y, x * sy + z * cy)
             }
 
-            if t.kind % 4 == 2 {
-                // Scots Pine / British Conifer: tall reddish bark trunk + crisp tapered needle-bough cone tiers
+            let isConifer: Bool
+            switch theme.treeStyle {
+            case .balanced: isConifer = (t.kind % 4 == 2)
+            case .denseWoodland: isConifer = (t.kind % 3 == 2)
+            case .airyParkland: isConifer = (t.kind % 7 == 6) // mostly stately broadleaves & birches!
+            case .sparsePlain: isConifer = (t.kind % 2 == 0)   // windswept RAF airfield Scots pines
+            }
+            if isConifer {
+                let nScale: Float = theme.treeStyle == .denseWoodland ? 1.0 : 0.92
                 pb.tube(from: base, to: base + SIMD3(0, h * 0.22, 0), r0: tr * 1.25, r1: tr * 0.85, segs: 7, col: pineBark, mat: MatID.building, roughness: 0.94, caps: false)
                 pb.tube(from: base + SIMD3(0, h * 0.22, 0), to: base + SIMD3(0, h * 0.86, 0), r0: tr * 0.85, r1: tr * 0.20, segs: 7, col: pineBark, mat: MatID.building, roughness: 0.94, caps: false)
-                let needleDark = SIMD4<Float>(0.08, 0.20, 0.09, 1)
-                let needleMid  = SIMD4<Float>(0.11, 0.25, 0.11, 1)
-                let needleLit  = SIMD4<Float>(0.15, 0.30, 0.12, 1)
+                let needleDark: SIMD4<Float> = theme.treeStyle == .sparsePlain ? SIMD4(0.11, 0.21, 0.12, 1) : SIMD4(0.07, 0.19, 0.08, 1)
+                let needleMid  = needleDark * SIMD4(1.22, 1.24, 1.15, 1)
+                let needleLit  = needleDark * SIMD4(1.55, 1.50, 1.25, 1)
                 let tiers: [(y0: Float, y1: Float, r0: Float, r1: Float, col: SIMD4<Float>)] = [
-                    (0.28, 0.50, h * 0.23, h * 0.08, needleDark),
-                    (0.42, 0.64, h * 0.19, h * 0.06, needleMid),
-                    (0.56, 0.78, h * 0.15, h * 0.04, needleMid),
-                    (0.70, 0.93, h * 0.11, h * 0.01, needleLit),
+                    (0.28, 0.50, h * 0.23 * nScale, h * 0.08 * nScale, needleDark),
+                    (0.42, 0.64, h * 0.19 * nScale, h * 0.06 * nScale, needleMid),
+                    (0.56, 0.78, h * 0.15 * nScale, h * 0.04 * nScale, needleMid),
+                    (0.70, 0.93, h * 0.11 * nScale, h * 0.01 * nScale, needleLit),
                 ]
                 for (y0, y1, r0, r1, col) in tiers {
                     pb.tube(from: base + SIMD3(0, h * y0, 0), to: base + SIMD3(0, h * y1, 0), r0: r0, r1: r1, segs: 9, col: col, mat: MatID.foliage, roughness: 0.86, caps: true)
                 }
             } else {
-                // English Oak / Beech / Elm: flared root collar, gently crooked trunk, visible fork branches, multi-lobe canopy
+                // English Oak / Beech / Birch / Elm: species palette tailored per circuit!
+                let isBirch = (theme.treeStyle == .airyParkland && t.kind % 3 == 1)
+                let trunkC = isBirch ? SIMD4<Float>(0.76, 0.74, 0.68, 1) : barkDark
                 let fork = rot(h * 0.025, h * 0.34, h * 0.015)
-                pb.tube(from: base, to: base + SIMD3(0, h * 0.10, 0), r0: tr * 1.45, r1: tr * 1.00, segs: 8, col: barkDark, mat: MatID.building, roughness: 0.95, caps: false)
-                pb.tube(from: base + SIMD3(0, h * 0.10, 0), to: fork, r0: tr * 1.00, r1: tr * 0.68, segs: 7, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
-                // 3 primary diverging branches visible underneath the canopy skirt
+                pb.tube(from: base, to: base + SIMD3(0, h * 0.10, 0), r0: tr * 1.45, r1: tr * 1.00, segs: 8, col: trunkC, mat: MatID.building, roughness: 0.95, caps: false)
+                pb.tube(from: base + SIMD3(0, h * 0.10, 0), to: fork, r0: tr * 1.00, r1: tr * 0.68, segs: 7, col: trunkC, mat: MatID.building, roughness: 0.94, caps: false)
                 let b1 = rot(h * 0.17, h * 0.56, h * 0.09)
                 let b2 = rot(-h * 0.15, h * 0.54, h * 0.12)
                 let b3 = rot(h * 0.02, h * 0.60, -h * 0.16)
-                pb.tube(from: fork, to: b1, r0: tr * 0.48, r1: tr * 0.18, segs: 5, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
-                pb.tube(from: fork, to: b2, r0: tr * 0.46, r1: tr * 0.18, segs: 5, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
-                pb.tube(from: fork, to: b3, r0: tr * 0.44, r1: tr * 0.16, segs: 5, col: barkDark, mat: MatID.building, roughness: 0.94, caps: false)
+                pb.tube(from: fork, to: b1, r0: tr * 0.48, r1: tr * 0.18, segs: 5, col: trunkC, mat: MatID.building, roughness: 0.94, caps: false)
+                pb.tube(from: fork, to: b2, r0: tr * 0.46, r1: tr * 0.18, segs: 5, col: trunkC, mat: MatID.building, roughness: 0.94, caps: false)
+                pb.tube(from: fork, to: b3, r0: tr * 0.44, r1: tr * 0.16, segs: 5, col: trunkC, mat: MatID.building, roughness: 0.94, caps: false)
 
                 let leafBase: SIMD4<Float>
-                switch t.kind % 4 {
-                case 0: leafBase = SIMD4(0.13, 0.29, 0.10, 1) // deep English oak
-                case 1: leafBase = SIMD4(0.17, 0.30, 0.10, 1) // warm olive elm
-                default: leafBase = SIMD4(0.12, 0.24, 0.09, 1) // darker beech
+                switch theme.treeStyle {
+                case .balanced:
+                    leafBase = t.kind % 2 == 0 ? SIMD4(0.13, 0.29, 0.10, 1) : SIMD4(0.18, 0.31, 0.10, 1)
+                case .denseWoodland:
+                    leafBase = t.kind % 3 == 0 ? SIMD4(0.10, 0.24, 0.08, 1) : (t.kind % 3 == 1 ? SIMD4(0.20, 0.26, 0.08, 1) : SIMD4(0.14, 0.27, 0.09, 1))
+                case .airyParkland:
+                    leafBase = isBirch ? SIMD4(0.26, 0.42, 0.13, 1) : SIMD4(0.16, 0.36, 0.11, 1)
+                case .sparsePlain:
+                    leafBase = SIMD4(0.19, 0.27, 0.11, 1)
                 }
                 let shade = leafBase * SIMD4(0.76, 0.80, 0.84, 1)
                 let sunlit = SIMD4(min(1, leafBase.x * 1.32), min(1, leafBase.y * 1.28), min(1, leafBase.z * 0.96), 1)
@@ -753,13 +972,31 @@ struct Track3DMeshes {
             }
         }
 
-        // Detailed 3D period grandstands (kind == 0) & 1965 open-bay brick pit garages (kind == 1)
-        let brick = SIMD4<Float>(0.50, 0.44, 0.38, 1)
-        let concrete = SIMD4<Float>(0.68, 0.66, 0.60, 1)
+        // Detailed circuit-authentic 3D period grandstands (kind == 0) & pit garages (kind == 1)
+        let brick: SIMD4<Float>
+        let concrete: SIMD4<Float>
+        let roof: SIMD4<Float>
+        let trim: SIMD4<Float>
+        let pillarCol: SIMD4<Float>
+        switch theme.standStyle {
+        case .classicBrick:
+            brick = SIMD4(0.50, 0.44, 0.38, 1); concrete = SIMD4(0.68, 0.66, 0.60, 1)
+            roof = SIMD4(0.18, 0.24, 0.20, 1);  trim = SIMD4(0.88, 0.84, 0.66, 1)
+            pillarCol = SIMD4(0.24, 0.26, 0.28, 1)
+        case .brandsCantilever:
+            brick = SIMD4(0.36, 0.38, 0.40, 1); concrete = SIMD4(0.62, 0.62, 0.60, 1)
+            roof = SIMD4(0.16, 0.24, 0.32, 1);  trim = SIMD4(0.92, 0.78, 0.26, 1)
+            pillarCol = SIMD4(0.14, 0.28, 0.16, 1)
+        case .oultonEstate:
+            brick = SIMD4(0.58, 0.26, 0.20, 1); concrete = SIMD4(0.76, 0.73, 0.66, 1)
+            roof = SIMD4(0.11, 0.26, 0.14, 1);  trim = SIMD4(0.95, 0.94, 0.88, 1)
+            pillarCol = SIMD4(0.92, 0.91, 0.87, 1)
+        case .snettertonHangar:
+            brick = SIMD4(0.42, 0.44, 0.46, 1); concrete = SIMD4(0.56, 0.56, 0.55, 1)
+            roof = SIMD4(0.26, 0.28, 0.30, 1);  trim = SIMD4(0.82, 0.24, 0.16, 1)
+            pillarCol = SIMD4(0.22, 0.24, 0.26, 1)
+        }
         let pitDark = SIMD4<Float>(0.10, 0.11, 0.12, 1)
-        let roof = SIMD4<Float>(0.18, 0.24, 0.20, 1)
-        let trim = SIMD4<Float>(0.88, 0.84, 0.66, 1)
-        let pillarCol = SIMD4<Float>(0.24, 0.26, 0.28, 1)
         for st in track.stands {
             let base = SIMD3<Float>(Float(st.x), Float(st.y), Float(st.z))
             let yaw = Float(st.along)

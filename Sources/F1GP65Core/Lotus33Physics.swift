@@ -420,13 +420,14 @@ public enum Lotus33Physics {
         let fzReqFront = fzBrakeFront
         let fzReqRear = driveForceRear + fzBrakeRear
 
-        // Tyre lateral forces MUST fade smoothly to zero at standstill & low crawl speeds
-        // so turning the wheel while parked or after stalling NEVER spins the car on the spot!
+        // Tyre lateral & steering forces MUST scale strictly by ROLLING speed |vz| (never sideways shove |vx|!)
+        // so turning or holding full lock when parked, stalled, or clipped sideways NEVER rotates the car!
         let groundSpeed = hypot(s.vx, s.vz)
-        let lateralSpeedScale = groundSpeed < 0.45 ? 0.0 : min(1.0, (groundSpeed - 0.45) / 3.55)
+        let rollingSpeed = abs(s.vz)
+        let lateralSpeedScale = rollingSpeed < 0.55 ? 0.0 : min(1.0, (rollingSpeed - 0.55) / 3.2)
 
         // Slip angles (regularized at very low speed)
-        let vAbs = max(abs(s.vz), 3.0)
+        let vAbs = max(rollingSpeed, 3.0)
         let alphaFront = atan2(s.vx + s.yawRate * frontCG, vAbs) - s.steerWheelAngle * (s.vz >= -0.5 ? 1.0 : -1.0)
         let alphaRear = atan2(s.vx - s.yawRate * rearCG, vAbs)
 
@@ -448,8 +449,18 @@ public enum Lotus33Physics {
         let powerOversteer = (s.throttleApplied > 0.72 && fzReqRear > maxRearLong * 0.78) ? 0.85 : 1.0
         var fxRear = -biasPlyLateral(alphaRear, stiffness: 11.2) * maxRearLat * max(0.58, rearRemain) * powerOversteer * lateralSpeedScale
 
-        // Solid standstill / stalled-car hold: zero creep and zero pivot-on-the-spot steering
-        if (!s.engineRunning && groundSpeed < 0.85) || (groundSpeed < 0.35 && abs(fzReqRear) < 120.0 && s.throttleApplied < 0.05) {
+        // Solid standstill / stalled-car hold:
+        // If stalled and not rolling significantly, dissipate any rival-clip shove cleanly with zero steering spin!
+        let stalledCrawl = !s.engineRunning && rollingSpeed < 1.5
+        if stalledCrawl {
+            fxFront = 0; fxRear = 0
+            s.vx *= exp(-9.5 * dt)
+            s.vz *= exp(-7.5 * dt)
+            s.yawRate *= exp(-11.0 * dt)
+            if groundSpeed < 0.25 && abs(s.yawRate) < 0.03 {
+                s.vx = 0; s.vz = 0; s.yawRate = 0
+            }
+        } else if groundSpeed < 0.35 && abs(fzReqRear) < 120.0 && s.throttleApplied < 0.05 {
             s.vx = 0; s.vz = 0; s.yawRate = 0
             fxFront = 0; fxRear = 0
         } else if abs(s.vz) < 1.2 && s.throttleApplied < 0.05 && s.brakeApplied > 0.05 {
@@ -501,8 +512,8 @@ public enum Lotus33Physics {
         // Tiny aerodynamic/mechanical yaw damping for numerical stability
         s.yawRate *= exp(-0.18 * dt)
         // Kinematic ceiling at walking speeds so stalling/crawling can never pivot the car on the spot
-        if abs(s.vz) < 3.0 {
-            let maxKinYaw = abs(s.vz) / wheelbase * abs(tan(s.steerWheelAngle)) + 0.02
+        if abs(s.vz) < 3.0 && !stalledCrawl {
+            let maxKinYaw = abs(s.vz) / wheelbase * abs(tan(s.steerWheelAngle)) + (abs(s.vz) < 0.4 ? 0.0 : 0.02)
             if abs(s.yawRate) > maxKinYaw {
                 s.yawRate = s.yawRate >= 0 ? maxKinYaw : -maxKinYaw
             }
@@ -512,7 +523,7 @@ public enum Lotus33Physics {
         while s.yaw < 0 { s.yaw += 2 * .pi }
 
         // Stop tiny creep in reverse/neutral
-        if abs(s.vz) < 0.08 && s.throttleApplied < 0.02 { s.vz = 0; s.vx = 0 }
+        if abs(s.vz) < 0.08 && abs(s.vx) < 0.08 && s.throttleApplied < 0.02 { s.vz = 0; s.vx = 0 }
 
         // Integrate world XZ
         let cosY = cos(s.yaw), sinY = sin(s.yaw)

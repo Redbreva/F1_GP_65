@@ -66,54 +66,56 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
         try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("04_tracks_menu_wide.png"))
         print("Saved 04_tracks_menu_wide.png (1600x900)")
     }
-    // Snap right at a tight Brands Hatch corner (Druids ~ idx 140) to inspect tarmac/rubber groove alignment
-    sim.loadTrack(.brandsHatch)
-    sim.startPractice(demo: false)
-    Lotus33Physics.place(&sim.player, on: sim.track, index: 136, latOffset: 0.0)
-    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 26; sim.player.rpm = 6500
-    snap("05_brands_corner", .cockpit)
-    // Snap clean-room Silverstone 65 pit straight (1965 open-bay brick garages right, grandstands left)
+    // Snap all 4 clean-room circuits with distinct period lighting, fences, stands & trees
     sim.loadTrack(.silverstone65)
     sim.startPractice(demo: false)
     Lotus33Physics.place(&sim.player, on: sim.track, index: 0, latOffset: 0.0)
     sim.player.engineRunning = true; sim.player.gear = 4; sim.player.vz = 42; sim.player.rpm = 7800
     metal.cameraMode = .cockpit
-    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
-        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("06_silverstone65_pits.png"))
-        print("Saved 06_silverstone65_pits.png (1600x900)")
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 810, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("05_silverstone65.png"))
+        print("Saved 05_silverstone65.png (1440x810)")
     }
     metal.cameraMode = .chase
-    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
-        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("07_silverstone65_chase.png"))
-        print("Saved 07_silverstone65_chase.png (1600x900)")
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 810, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("06_silverstone65_chase.png"))
+        print("Saved 06_silverstone65_chase.png (1440x810)")
     }
-    // Snap clean-room Brands Hatch 64 pit straight
+    // Brands Hatch 64 — Surtees looking across Kentish valley + mirror check with 2 rivals right behind!
     sim.loadTrack(.brandsHatch64)
+    sim.startQualifying()
+    let surteesIdx = Int(Double(sim.track.count) * 0.365)
+    Lotus33Physics.place(&sim.player, on: sim.track, index: surteesIdx, latOffset: -1.2)
+    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 28; sim.player.rpm = 7000
+    let behindIdx = sim.track.wrapIndex(surteesIdx - 4)
+    let bp = sim.track.sample(index: behindIdx, t: 0)
+    sim.rivals[0].x = bp.x + bp.rx * 1.4; sim.rivals[0].y = bp.y; sim.rivals[0].z = bp.z + bp.rz * 1.4
+    sim.rivals[0].yaw = atan2(bp.tx, bp.tz); sim.rivals[0].retired = false
+    let bp2 = sim.track.sample(index: sim.track.wrapIndex(surteesIdx - 6), t: 0)
+    sim.rivals[1].x = bp2.x - bp2.rx * 2.2; sim.rivals[1].y = bp2.y; sim.rivals[1].z = bp2.z - bp2.rz * 2.2
+    sim.rivals[1].yaw = atan2(bp2.tx, bp2.tz); sim.rivals[1].retired = false
+    metal.cameraMode = .cockpit
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 810, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("07_brands64_surtees_mirrors.png"))
+        print("Saved 07_brands64_surtees_mirrors.png (1440x810)")
+    }
+    // Oulton Park 63 — white Cheshire estate railings, morning light, red-brick gabled stands
+    sim.loadTrack(.oultonPark63)
     sim.startPractice(demo: false)
     Lotus33Physics.place(&sim.player, on: sim.track, index: 0, latOffset: 0.0)
     sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 32; sim.player.rpm = 7200
-    metal.cameraMode = .cockpit
-    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
-        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("08_brands64_pits.png"))
-        print("Saved 08_brands64_pits.png (1600x900)")
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 810, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("08_oulton63.png"))
+        print("Saved 08_oulton63.png (1440x810)")
     }
-    // Snap Brands Hatch 64 Surtees looking straight across valley at Hawthorn/Westfield ridge (Mark's exact bug report angle!)
-    let surteesIdx = Int(Double(sim.track.count) * 0.365)
-    Lotus33Physics.place(&sim.player, on: sim.track, index: surteesIdx, latOffset: -1.5)
-    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 28; sim.player.rpm = 7000
-    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
-        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("09_brands64_surtees.png"))
-        print("Saved 09_brands64_surtees.png (1600x900)")
-    }
-    // Snap Oulton Park 63 Cascades/Lakeside looking across elevation drop
-    sim.loadTrack(.oultonPark63)
+    // Snetterton 63 — cool East Anglian overcast/silver sun, concrete airfield posts, steel hangar pits
+    sim.loadTrack(.snetterton63)
     sim.startPractice(demo: false)
-    let cascIdx = Int(Double(sim.track.count) * 0.22)
-    Lotus33Physics.place(&sim.player, on: sim.track, index: cascIdx, latOffset: 0.0)
-    sim.player.engineRunning = true; sim.player.gear = 3; sim.player.vz = 30; sim.player.rpm = 7200
-    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
-        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("10_oulton63_cascades.png"))
-        print("Saved 10_oulton63_cascades.png (1600x900)")
+    Lotus33Physics.place(&sim.player, on: sim.track, index: 0, latOffset: 0.0)
+    sim.player.engineRunning = true; sim.player.gear = 4; sim.player.vz = 40; sim.player.rpm = 7500
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 810, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("09_snetterton63.png"))
+        print("Saved 09_snetterton63.png (1440x810)")
     }
     exit(0)
 }
@@ -359,15 +361,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         }
         metalRenderer = mr
 
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 900)
-        let h = min(832.0, screenFrame.height * 0.88)
-        let w = h * (1024.0 / 832.0)
+        // Sensible widescreen 16:9 default window (free to resize to any aspect ratio!)
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var w = min(1280.0, screenFrame.width * 0.78)
+        var h = w * (9.0 / 16.0)
+        if h > screenFrame.height * 0.82 {
+            h = screenFrame.height * 0.82
+            w = h * (16.0 / 9.0)
+        }
         let rect = NSRect(x: screenFrame.midX - w * 0.5, y: screenFrame.midY - h * 0.5, width: w, height: h)
 
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "F1 GP 65 — 1965 Lotus 33 (Metal 3D)"
-        window.minSize = NSSize(width: 640, height: 520)
-        window.contentAspectRatio = NSSize(width: 1024, height: 832)
+        window.minSize = NSSize(width: 800, height: 480)
 
         let container = RootContainerView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         container.autoresizingMask = [.width, .height]

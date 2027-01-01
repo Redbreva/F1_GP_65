@@ -2,21 +2,15 @@ import Foundation
 
 public enum TrackID: String, CaseIterable, Codable, Sendable {
     case silverstone65 = "Silverstone65"
-    case brandsHatch = "BrandsHatch"
     case brandsHatch64 = "BrandsHatch64"
-    case oultonPark = "OultonPark"
     case oultonPark63 = "OultonPark63"
-    case snetterton = "Snetterton"
     case snetterton63 = "Snetterton63"
 
     public var displayName: String {
         switch self {
         case .silverstone65: return "Silverstone 65"
-        case .brandsHatch: return "Brands Hatch"
         case .brandsHatch64: return "Brands Hatch 64"
-        case .oultonPark: return "Oulton Park"
         case .oultonPark63: return "Oulton Park 63"
-        case .snetterton: return "Snetterton"
         case .snetterton63: return "Snetterton 63"
         }
     }
@@ -24,11 +18,8 @@ public enum TrackID: String, CaseIterable, Codable, Sendable {
     public var shortName: String {
         switch self {
         case .silverstone65: return "S65"
-        case .brandsHatch: return "BRH"
         case .brandsHatch64: return "B64"
-        case .oultonPark: return "OUL"
         case .oultonPark63: return "O63"
-        case .snetterton: return "SNE"
         case .snetterton63: return "S63"
         }
     }
@@ -357,17 +348,6 @@ public final class TrackData: @unchecked Sendable {
                 TrackCorner(name: "Abbey", fractionStart: 0.77, fractionEnd: 0.82, gearHint: 4, note: "Sweeping left up Farm Straight."),
                 TrackCorner(name: "Woodcote", fractionStart: 0.93, fractionEnd: 0.98, gearHint: 5, note: "Flat-out drift onto the pit straight."),
             ]
-        case .brandsHatch:
-            return [
-                TrackCorner(name: "Paddock Hill Bend", fractionStart: 0.06, fractionEnd: 0.14, gearHint: 3, note: "Blind plunge right — brake before the crest."),
-                TrackCorner(name: "Druids", fractionStart: 0.18, fractionEnd: 0.26, gearHint: 2, note: "Uphill hairpin right."),
-                TrackCorner(name: "Graham Hill Bend", fractionStart: 0.29, fractionEnd: 0.35, gearHint: 3, note: "Downhill left into Cooper Straight."),
-                TrackCorner(name: "Surtees", fractionStart: 0.38, fractionEnd: 0.44, gearHint: 3, note: "Smooth left leading onto the GP loop."),
-                TrackCorner(name: "Hawthorn Hill", fractionStart: 0.54, fractionEnd: 0.60, gearHint: 4, note: "Blind right over the ridge."),
-                TrackCorner(name: "Westfield", fractionStart: 0.66, fractionEnd: 0.72, gearHint: 3, note: "Fast right dropping into Dingle Dell."),
-                TrackCorner(name: "Dingle Dell", fractionStart: 0.75, fractionEnd: 0.82, gearHint: 3, note: "Quick dip and crest."),
-                TrackCorner(name: "Stirling's & Clearways", fractionStart: 0.86, fractionEnd: 0.95, gearHint: 3, note: "Long right onto Brabham Straight."),
-            ]
         case .brandsHatch64:
             return [
                 TrackCorner(name: "Paddock Hill Bend", fractionStart: 0.09, fractionEnd: 0.15, gearHint: 3, note: "Blind plunge right — brake before the crest."),
@@ -380,15 +360,6 @@ public final class TrackData: @unchecked Sendable {
                 TrackCorner(name: "Stirling's", fractionStart: 0.79, fractionEnd: 0.85, gearHint: 2, note: "Tight left back toward Clearways."),
                 TrackCorner(name: "Clearways", fractionStart: 0.90, fractionEnd: 0.96, gearHint: 3, note: "Long right onto Brabham Straight."),
             ]
-        case .oultonPark:
-            return [
-                TrackCorner(name: "Old Hall", fractionStart: 0.06, fractionEnd: 0.13, gearHint: 3, note: "Fast sweeping right after the pits."),
-                TrackCorner(name: "Cascades", fractionStart: 0.22, fractionEnd: 0.30, gearHint: 3, note: "Plunging left toward the lake."),
-                TrackCorner(name: "Island Bend", fractionStart: 0.40, fractionEnd: 0.47, gearHint: 4, note: "Quick left setting up Shell Oils."),
-                TrackCorner(name: "Shell Oils", fractionStart: 0.52, fractionEnd: 0.60, gearHint: 2, note: "Tight hairpin right."),
-                TrackCorner(name: "Druids", fractionStart: 0.70, fractionEnd: 0.78, gearHint: 3, note: "Double-apex right."),
-                TrackCorner(name: "Lodge", fractionStart: 0.88, fractionEnd: 0.95, gearHint: 2, note: "Hard braking before the uphill exit."),
-            ]
         case .oultonPark63:
             return [
                 TrackCorner(name: "Old Hall", fractionStart: 0.04, fractionEnd: 0.10, gearHint: 3, note: "Fast right after the pit straight."),
@@ -399,14 +370,6 @@ public final class TrackData: @unchecked Sendable {
                 TrackCorner(name: "Knickerbrook", fractionStart: 0.61, fractionEnd: 0.68, gearHint: 3, note: "Fast pre-chicane right into Clay Hill."),
                 TrackCorner(name: "Druids", fractionStart: 0.76, fractionEnd: 0.83, gearHint: 3, note: "Double-apex parkland right."),
                 TrackCorner(name: "Lodge", fractionStart: 0.89, fractionEnd: 0.95, gearHint: 2, note: "Tight right back onto the straight."),
-            ]
-        case .snetterton:
-            return [
-                TrackCorner(name: "Riches", fractionStart: 0.08, fractionEnd: 0.15, gearHint: 4, note: "Flat-out nerve test right."),
-                TrackCorner(name: "Sears", fractionStart: 0.20, fractionEnd: 0.28, gearHint: 3, note: "Right-hander onto the back straight."),
-                TrackCorner(name: "Esses", fractionStart: 0.46, fractionEnd: 0.57, gearHint: 2, note: "Heavy braking from top speed."),
-                TrackCorner(name: "Coram", fractionStart: 0.72, fractionEnd: 0.82, gearHint: 4, note: "Long sweeping right — hold the drift."),
-                TrackCorner(name: "Russell", fractionStart: 0.88, fractionEnd: 0.96, gearHint: 2, note: "Tight flick back to the start straight."),
             ]
         case .snetterton63:
             return [
