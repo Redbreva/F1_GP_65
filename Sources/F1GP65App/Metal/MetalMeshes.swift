@@ -436,7 +436,10 @@ struct Lotus33Meshes {
             )
         }
 
-        // 2. Racing stripe (rear engine deck + continuous front nosecone flowing right over the oval lip!)
+        // 2. Authentic flared period racing stripe matching AppIcon.png:
+        //    - Rear engine deck stripe
+        //    - Centre nose stripe sweeping forward & smoothly flaring out to wrap the entire oval radiator lip!
+        //    - White number roundel stays cleanly flush on the nose behind the flare.
         let stripeB = MeshBuilder()
         func addStripe(_ pts: [(Float, Float, Float)]) {
             for i in 0..<(pts.count - 1) {
@@ -449,15 +452,67 @@ struct Lotus33Meshes {
             }
         }
         addStripe([(-1.60, 0.068, 0.592), (-1.18, 0.078, 0.628), (-0.68, 0.082, 0.648), (-0.40, 0.076, 0.640)])
+
+        // Conformal curved nose stripe hugging the exact monocoque cross-sections (rings 5..11),
+        // smoothly flaring wide ahead of the white roundel (z > 1.62) right around the full oval intake lip!
+        func noseStripeHalfAngle(sectionIdx: Int) -> Float {
+            switch sectionIdx {
+            case 0...6: return 0.28
+            case 7:     return 0.33
+            case 8:     return 0.64
+            case 9:     return 1.62 // smooth wide sweep down both sides of the nose cone
+            default:    return .pi  // wraps completely around the rolled oval radiator mouth!
+            }
+        }
+        // Subdivide longitudinally (sub = 3) so the curved flare edge is razor-smooth with zero stairstepping!
+        for i in 5..<11 {
+            let a0 = noseStripeHalfAngle(sectionIdx: i)
+            let a1 = noseStripeHalfAngle(sectionIdx: i + 1)
+            let segs = 40
+            let sub = i >= 7 ? 3 : 1
+            for s in 0..<segs {
+                let u0 = -1.0 + 2.0 * Float(s) / Float(segs)
+                let u1 = -1.0 + 2.0 * Float(s + 1) / Float(segs)
+                func sampleBilinear(_ rIdx: Int, _ vt: Float, _ angOffset: Float) -> (SIMD3<Float>, SIMD3<Float>) {
+                    let ang = (.pi * 0.5 + angOffset).truncatingRemainder(dividingBy: 2.0 * .pi)
+                    let normAng = ang < 0 ? ang + 2.0 * .pi : ang
+                    let fIdx = normAng / (2.0 * .pi) * Float(ringN)
+                    let k0 = Int(floor(fIdx)) % ringN
+                    let k1 = (k0 + 1) % ringN
+                    let t = fIdx - floor(fIdx)
+                    let pa0 = rings[rIdx][k0].0, pa1 = rings[rIdx][k1].0
+                    let pb0 = rings[rIdx + 1][k0].0, pb1 = rings[rIdx + 1][k1].0
+                    let na0 = rings[rIdx][k0].1, na1 = rings[rIdx][k1].1
+                    let nb0 = rings[rIdx + 1][k0].1, nb1 = rings[rIdx + 1][k1].1
+                    let pA = pa0 + (pa1 - pa0) * t
+                    let pB = pb0 + (pb1 - pb0) * t
+                    let nA = simd_normalize(na0 + (na1 - na0) * t)
+                    let nB = simd_normalize(nb0 + (nb1 - nb0) * t)
+                    let pos = pA + (pB - pA) * vt
+                    let nrm = simd_normalize(nA + (nB - nA) * vt)
+                    // Lift cleanly outward above green skin (and slightly forward on the intake mouth lip)
+                    let lift: Float = rIdx >= 10 ? 0.004 : 0.008
+                    return (pos + nrm * lift, nrm)
+                }
+                for sv in 0..<sub {
+                    let vt0 = Float(sv) / Float(sub)
+                    let vt1 = Float(sv + 1) / Float(sub)
+                    let ha0 = a0 + (a1 - a0) * (vt0 * vt0 * (3.0 - 2.0 * vt0))
+                    let ha1 = a0 + (a1 - a0) * (vt1 * vt1 * (3.0 - 2.0 * vt1))
+                    let q00 = sampleBilinear(i, vt0, u0 * ha0)
+                    let q01 = sampleBilinear(i, vt0, u1 * ha0)
+                    let q10 = sampleBilinear(i, vt1, u0 * ha1)
+                    let q11 = sampleBilinear(i, vt1, u1 * ha1)
+                    stripeB.tri(q00.0, q11.0, q01.0, n0: q00.1, n1: q11.1, n2: q01.1, col: yellow, mat: MatID.carPaint, metallic: 0.12, roughness: 0.20)
+                    stripeB.tri(q00.0, q10.0, q11.0, n0: q00.1, n1: q10.1, n2: q11.1, col: yellow, mat: MatID.carPaint, metallic: 0.12, roughness: 0.20)
+                }
+            }
+        }
+        // Bridge strip across the sealed forward cowl deck right behind the nose ring (z = 0.48..0.90)
         addStripe([
             (0.49, 0.072, 0.584),
-            (0.74, 0.071, 0.550),
-            (0.90, 0.069, 0.533),
-            (1.32, 0.064, 0.476),
-            (1.68, 0.056, 0.422),
-            (1.92, 0.050, 0.378),
-            (2.002, 0.044, 0.353),
-            (1.982, 0.040, 0.329),
+            (0.72, 0.078, 0.556),
+            (0.92, 0.082, 0.533),
         ])
 
         // 3. Mechanical details (wishbones, exhausts, V8 cam covers, 8 brass trumpets, roll hoop, mirrors, radiator, roundel)

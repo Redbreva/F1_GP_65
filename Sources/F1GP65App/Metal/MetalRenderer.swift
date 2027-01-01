@@ -219,14 +219,14 @@ final class MetalRenderer {
             fovY = 0.84 // dramatic low open-wheel wide sightline!
             shadowFocus = carPos + fwd * 18.0
         } else {
-            // Smooth elevated 3D Chase Cam showing off the full cigar-shaped Lotus 33 & rivals!
+            // Elevated 3D Chase Cam pulled comfortably back so the ENTIRE car (exhausts to nose) is visible!
             let cy = cos(Float(p.yaw)), sy = sin(Float(p.yaw))
             let fwd = SIMD3<Float>(sy, 0, cy)
             let carPos = SIMD3<Float>(Float(p.x), Float(p.y), Float(p.z))
-            eye = carPos - fwd * 5.2 + SIMD3(0, 1.95, 0)
-            targetPt = carPos + fwd * 5.5 + SIMD3(0, 0.55, 0)
-            fovY = 0.72
-            shadowFocus = carPos + fwd * 14.0
+            eye = carPos - fwd * 7.6 + SIMD3(0, 2.55, 0)
+            targetPt = carPos + fwd * 3.6 + SIMD3(0, 0.38, 0)
+            fovY = 0.68
+            shadowFocus = carPos + fwd * 12.0
         }
 
         let view = M4.lookAtLH(eye: eye, target: targetPt)
@@ -598,10 +598,15 @@ final class MetalRenderer {
         if sim.screen == .racing {
             if !sim.cleanHUD {
                 drawHUD(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
-                ctx.saveGState()
-                ctx.translateBy(x: dashShakeX, y: dashShakeY)
-                drawVintageDials(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
-                ctx.restoreGState()
+                if isCockpit {
+                    ctx.saveGState()
+                    ctx.translateBy(x: dashShakeX, y: dashShakeY)
+                    drawVintageDials(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
+                    ctx.restoreGState()
+                } else {
+                    // Chase Cam: sleek corner telemetry dials leaving the entire car 100% unobstructed!
+                    drawChaseDials(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
+                }
                 drawMiniMap(ctx: ctx, sim: sim, w: CGFloat(width), h: CGFloat(height))
             }
             if sim.paused {
@@ -904,6 +909,26 @@ final class MetalRenderer {
             ctx.fillEllipse(in: CGRect(x: kx - kr * 0.55, y: ky - kr * 0.72, width: kr * 0.9, height: kr * 0.42))
             drawTapeTag("GRIP", cx: kx, y: ky + kr + 3.5 * scale)
         }
+    }
+
+    private func drawChaseDials(ctx: CGContext, sim: GameSim, w: CGFloat, h: CGFloat) {
+        let p = sim.player
+        let sc = max(0.85, min(1.20, h / 768.0))
+        // Bottom-left: compact speedometer
+        let spdR: CGFloat = 46 * sc
+        drawSmiths(ctx: ctx, cx: 74 * sc, cy: h - 72 * sc, r: spdR, scale: sc * 0.90, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
+        // Bottom-right: compact tachometer + ivory gear badge beside it
+        let tachR: CGFloat = 50 * sc
+        let tachX = w - 76 * sc
+        drawSmiths(ctx: ctx, cx: tachX, cy: h - 76 * sc, r: tachR, scale: sc * 0.92, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF", redlineAtTwelve: true)
+        let gr: CGFloat = 24 * sc
+        let gx = tachX - tachR - 42 * sc
+        let gy = h - 54 * sc
+        ctx.setFillColor(CGColor(red: 0.74, green: 0.76, blue: 0.78, alpha: 0.95))
+        ctx.fillEllipse(in: CGRect(x: gx - gr - 3 * sc, y: gy - gr - 3 * sc, width: (gr + 3 * sc) * 2, height: (gr + 3 * sc) * 2))
+        ctx.setFillColor(CGColor(red: 0.94, green: 0.90, blue: 0.78, alpha: 0.98))
+        ctx.fillEllipse(in: CGRect(x: gx - gr, y: gy - gr, width: gr * 2, height: gr * 2))
+        drawCenteredString(ctx, p.gearDisplay, cx: gx, y: gy - 15 * sc, size: 26 * sc, bold: true, color: NSColor(white: 0.08, alpha: 1))
     }
 
     private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, scale: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String, redlineAtTwelve: Bool = false) {
