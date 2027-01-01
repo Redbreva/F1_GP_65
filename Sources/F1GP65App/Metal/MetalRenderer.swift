@@ -1085,8 +1085,15 @@ final class MetalRenderer {
             // Cap slider panel width to match the Lotus 33's length cleanly on ultrawide / Full Screen monitors!
             let panelW = min(740.0, w - 96.0)
             let panelX = (w - panelW) * 0.5
-            drawString(ctx, "THE PITS — \(sim.track.name.uppercased())", x: panelX, y: 34, size: 34, bold: true, color: gold)
-            drawString(ctx, "LOTUS 33 SETUP (NO WINGS · SAVED PER TRACK · R/Y RECOMMENDED)", x: panelX, y: 78, size: 13.5, bold: true, color: cream)
+            // Clean readable header pill so title never clashes with sky or trees behind it
+            let headerRect = CGRect(x: panelX, y: 24, width: panelW, height: 74)
+            let hp = CGPath(roundedRect: headerRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+            ctx.setFillColor(CGColor(red: 0.04, green: 0.09, blue: 0.06, alpha: 0.72))
+            ctx.addPath(hp); ctx.fillPath()
+            ctx.setStrokeColor(CGColor(red: 0.85, green: 0.78, blue: 0.44, alpha: 0.45))
+            ctx.setLineWidth(1.2); ctx.addPath(hp); ctx.strokePath()
+            drawString(ctx, "THE PITS — \(sim.track.name.uppercased())", x: panelX + 22, y: 31, size: 33, bold: true, color: gold)
+            drawString(ctx, "LOTUS 33 SETUP · NO WINGS · SAVED PER TRACK", x: panelX + 22, y: 71, size: 13.5, bold: true, color: cream)
             let s = sim.setup
             let rows: [(String, Int, String, String)] = [
                 ("FINAL DRIVE", s.finalDrive, "\(s.finalDriveLabel) · ~\(s.estimatedTopSpeedMPH) MPH", "LEFT: quicker out of bends   |   RIGHT: higher top speed"),
@@ -1113,7 +1120,7 @@ final class MetalRenderer {
                 ctx.fill(CGRect(x: bx + fw - 4, y: by - 3, width: 8, height: 20))
                 drawString(ctx, sl.3, x: panelX + 22, y: y + 60, size: 11.5, bold: false, color: NSColor(white: 0.84, alpha: 1))
             }
-            drawString(ctx, "↑/↓ SLIDER · ←/→ ADJUST · SPACE / CROSS TO TRACK", x: panelX, y: h - 42, size: 14, bold: true, color: gold)
+            drawString(ctx, "↑/↓ SLIDER · ←/→ ADJUST · R / Y / △ RESET TO RECOMMENDED · SPACE / CROSS TO TRACK", x: panelX, y: h - 42, size: 13.5, bold: true, color: gold)
 
         case .grid:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))
