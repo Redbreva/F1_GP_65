@@ -463,16 +463,20 @@ public final class GameSim {
             let lookIdx = track.wrapIndex(seg + 10)
             let lookSpeed = track.points[lookIdx].aiSpeed
 
-            // Skill + subtle corner-cutting bonus + slight pack spacing
-            let targetV = min(71.5 * fdScale,
-                min(samp.aiSpeed, lookSpeed * 1.04) * rivals[i].profile.skill * classScale)
+            // Per-marque balanced character: blend straight-line pace vs cornering & braking traits
+            let liv = rivals[i].profile.livery
+            let cornerFactor = min(1.0, abs(samp.curvature) / 0.018)
+            let traitPace = liv.straightScale * (1.0 - cornerFactor) + liv.cornerScale * cornerFactor
+            let topCap = 71.5 * fdScale * liv.straightScale
+            let targetV = min(topCap,
+                min(samp.aiSpeed, lookSpeed * 1.04) * rivals[i].profile.skill * classScale * traitPace)
 
-            // Smooth acceleration / braking
+            // Smooth acceleration / braking scaled by marque traits
             if rivals[i].speed < targetV {
-                let a = max(1.4, 6.8 - 0.070 * rivals[i].speed)
+                let a = max(1.4, (6.8 - 0.070 * rivals[i].speed) * liv.accelScale)
                 rivals[i].speed = min(targetV, rivals[i].speed + a * dt)
             } else {
-                let d = 10.2
+                let d = 10.2 * liv.brakeScale
                 rivals[i].speed = max(targetV, rivals[i].speed - d * dt)
             }
 

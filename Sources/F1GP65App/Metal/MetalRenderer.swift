@@ -991,16 +991,17 @@ final class MetalRenderer {
 
         switch sim.screen {
         case .title:
-            ctx.setFillColor(CGColor(red: 0.03, green: 0.07, blue: 0.05, alpha: 0.34))
+            ctx.setFillColor(CGColor(red: 0.02, green: 0.06, blue: 0.04, alpha: 0.30))
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            drawString(ctx, "F1 GP 65", x: w * 0.5 - 155, y: h * 0.14, size: 78, bold: true, color: gold)
-            drawString(ctx, "1965 LOTUS 33 · CLIMAX 1.5L V8 · METAL 3D", x: w * 0.5 - 195, y: h * 0.14 + 88, size: 17, bold: true, color: cream)
-            let bx = w * 0.5 - 235, by = h * 0.76
-            let card = CGPath(roundedRect: CGRect(x: bx, y: by, width: 470, height: 92), cornerWidth: 12, cornerHeight: 12, transform: nil)
-            ctx.setFillColor(CGColor(red: 0.04, green: 0.10, blue: 0.07, alpha: 0.78)); ctx.addPath(card); ctx.fillPath()
+            drawCenteredString(ctx, "F1 GP 65", cx: w * 0.5, y: h * 0.12, size: 80, bold: true, color: gold)
+            drawCenteredString(ctx, "1965 HISTORIC GRAND PRIX · METAL 3D", cx: w * 0.5, y: h * 0.12 + 88, size: 17, bold: true, color: cream)
+            let cw: CGFloat = 500
+            let bx = (w - cw) * 0.5, by = h * 0.77
+            let card = CGPath(roundedRect: CGRect(x: bx, y: by, width: cw, height: 90), cornerWidth: 12, cornerHeight: 12, transform: nil)
+            ctx.setFillColor(CGColor(red: 0.03, green: 0.09, blue: 0.06, alpha: 0.80)); ctx.addPath(card); ctx.fillPath()
             ctx.setStrokeColor(CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 0.88)); ctx.setLineWidth(2); ctx.addPath(card); ctx.strokePath()
-            drawString(ctx, "NO WINGS · DUNLOP BIAS-PLY · 4 HISTORIC CIRCUITS", x: bx + 28, y: by + 20, size: 14, bold: false, color: cream)
-            drawString(ctx, "PRESS SPACE / RETURN / CROSS TO START", x: bx + 58, y: by + 50, size: 16, bold: true, color: gold)
+            drawCenteredString(ctx, "FOUR CLASSIC BRITISH CIRCUITS · 1.5-LITRE V8 ERA", cx: w * 0.5, y: by + 19, size: 14, bold: false, color: cream)
+            drawCenteredString(ctx, "PRESS SPACE / RETURN / CROSS TO START", cx: w * 0.5, y: by + 49, size: 16.5, bold: true, color: gold)
 
         case .tracks:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.68))
@@ -1093,7 +1094,7 @@ final class MetalRenderer {
             ctx.setStrokeColor(CGColor(red: 0.85, green: 0.78, blue: 0.44, alpha: 0.45))
             ctx.setLineWidth(1.2); ctx.addPath(hp); ctx.strokePath()
             drawString(ctx, "THE PITS — \(sim.track.name.uppercased())", x: panelX + 22, y: 31, size: 33, bold: true, color: gold)
-            drawString(ctx, "LOTUS 33 SETUP · NO WINGS · SAVED PER TRACK", x: panelX + 22, y: 71, size: 13.5, bold: true, color: cream)
+            drawString(ctx, "CAR SETUP · NO WINGS · SAVED PER TRACK", x: panelX + 22, y: 71, size: 13.5, bold: true, color: cream)
             let s = sim.setup
             let rows: [(String, Int, String, String)] = [
                 ("FINAL DRIVE", s.finalDrive, "\(s.finalDriveLabel) · ~\(s.estimatedTopSpeedMPH) MPH", "LEFT: quicker out of bends   |   RIGHT: higher top speed"),
@@ -1167,6 +1168,20 @@ final class MetalRenderer {
         ctx.saveGState()
         // Context is flipped top-down; flip text locally right-side-up!
         ctx.translateBy(x: x, y: y + size * 0.92)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textPosition = .zero
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    private func drawCenteredString(_ ctx: CGContext, _ text: String, cx: CGFloat, y: CGFloat, size: CGFloat, bold: Bool, color: NSColor) {
+        let font = CTFontCreateWithName((bold ? "HelveticaNeue-CondensedBold" : "HelveticaNeue-Medium") as CFString, size, nil)
+        let attrs: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color.cgColor]
+        let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ctx.saveGState()
+        ctx.translateBy(x: cx - width * 0.5, y: y + size * 0.92)
         ctx.scaleBy(x: 1, y: -1)
         ctx.textPosition = .zero
         CTLineDraw(line, ctx)

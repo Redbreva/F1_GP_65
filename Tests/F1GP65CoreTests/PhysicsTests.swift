@@ -32,6 +32,18 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(sn.stands.filter { $0.kind == 1 }.count, 3)
     }
 
+    func testRivalTeamProfilesDifferAndStayBalanced() {
+        for liv in TeamLivery.allCases {
+            let avg = (liv.straightScale + liv.cornerScale + liv.accelScale + liv.brakeScale) * 0.25
+            XCTAssertEqual(avg, 1.008, accuracy: 0.02, "\(liv.teamName) traits should be balanced trade-offs")
+        }
+        // Rossetti is faster in a straight line; Caledonia is quicker through corners
+        XCTAssertGreaterThan(TeamLivery.rossetti.straightScale, TeamLivery.caledonia.straightScale)
+        XCTAssertGreaterThan(TeamLivery.caledonia.cornerScale, TeamLivery.rossetti.cornerScale)
+        // Bourne brakes later than Ardenne
+        XCTAssertGreaterThan(TeamLivery.bourne.brakeScale, TeamLivery.belge.brakeScale)
+    }
+
     func testSilverstone65CleanRoomAccuracyAndDemo() {
         let t = TrackData.load(.silverstone65)
         XCTAssertEqual(t.lengthMetres, 4710.6, accuracy: 10.0, "Silverstone 65 should match historic 4.711 km layout")

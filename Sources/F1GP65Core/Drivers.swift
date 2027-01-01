@@ -1,13 +1,15 @@
 import Foundation
 
-/// Period-accurate 1965 Grand Prix team liveries (all fictional teams).
+/// Period-inspired 1965 Grand Prix team liveries (all fictional marques).
+/// Each marque has a balanced, distinct performance profile (strengths & trade-offs,
+/// not strictly faster overall) so rivals feel genuinely varied on straights, braking, and bends.
 public enum TeamLivery: Int, CaseIterable, Sendable {
-    case caledonia = 0  // British Racing Green + yellow nose stripe (Lotus 33 inspiration — Player!)
-    case rossetti = 1   // Italian Racing Red (Ferrari 1512/158 inspiration)
-    case bourne = 2     // Deep Slate Green + bright orange nose (BRM P261 inspiration)
-    case surrey = 3     // Classic Green + twin white stripes (Cooper T77 inspiration)
-    case austral = 4    // Dark Bottle Green + gold nose stripe (Brabham BT11 inspiration)
-    case belge = 5      // Royal Navy / Yellow privateer
+    case caledonia = 0  // Deep British Racing Green + yellow stripe (Player marque)
+    case rossetti = 1   // Italian Racing Red + cream stripe
+    case bourne = 2     // Deep Slate Green + orange nose
+    case surrey = 3     // Racing Green + twin white stripes
+    case austral = 4    // Bottle Green + gold stripe
+    case belge = 5      // Royal Navy + yellow stripe
 
     public var teamName: String {
         switch self {
@@ -22,29 +24,74 @@ public enum TeamLivery: Int, CaseIterable, Sendable {
 
     public var chassisName: String {
         switch self {
-        case .caledonia: return "Caledonia 33 Climax V8"
+        case .caledonia: return "Caledonia 33 V8"
         case .rossetti: return "Rossetti 158 V8"
         case .bourne: return "Bourne P65 V8"
-        case .surrey: return "Surrey T75 Climax V8"
-        case .austral: return "Austral BT12 Climax V8"
-        case .belge: return "Ardenne R4 BRM V8"
+        case .surrey: return "Surrey T75 V8"
+        case .austral: return "Austral BT12 V8"
+        case .belge: return "Ardenne R4 V8"
+        }
+    }
+
+    /// Relative strength multipliers (all average ~1.00 — different character, not just quicker!).
+    public var straightScale: Double {
+        switch self {
+        case .caledonia: return 0.990
+        case .rossetti:  return 1.045 // screaming top end
+        case .bourne:    return 1.010
+        case .surrey:    return 0.975
+        case .austral:   return 0.985
+        case .belge:     return 1.025 // long-legged straight-line grunt
+        }
+    }
+
+    public var cornerScale: Double {
+        switch self {
+        case .caledonia: return 1.035 // razor-sharp chassis balance
+        case .rossetti:  return 0.975
+        case .bourne:    return 1.000
+        case .surrey:    return 1.020
+        case .austral:   return 1.030 // nimble mid-corner agility
+        case .belge:     return 0.970
+        }
+    }
+
+    public var accelScale: Double {
+        switch self {
+        case .caledonia: return 1.000
+        case .rossetti:  return 1.030
+        case .bourne:    return 1.000
+        case .surrey:    return 0.990
+        case .austral:   return 1.010
+        case .belge:     return 1.020
+        }
+    }
+
+    public var brakeScale: Double {
+        switch self {
+        case .caledonia: return 1.010
+        case .rossetti:  return 0.990
+        case .bourne:    return 1.040 // late braking confidence
+        case .surrey:    return 1.030
+        case .austral:   return 1.000
+        case .belge:     return 0.980
         }
     }
 
     public var bodyRGB: (UInt8, UInt8, UInt8) {
         switch self {
-        case .caledonia: return (22, 92, 50)
-        case .rossetti: return (196, 36, 32)
-        case .bourne: return (18, 56, 46)
-        case .surrey: return (36, 98, 60)
-        case .austral: return (24, 72, 46)
-        case .belge: return (34, 62, 134)
+        case .caledonia: return (11, 56, 25)  // authentic dark British Racing Green
+        case .rossetti: return (188, 28, 24)
+        case .bourne: return (14, 48, 38)
+        case .surrey: return (22, 74, 42)
+        case .austral: return (16, 56, 32)
+        case .belge: return (28, 52, 122)
         }
     }
 
     public var stripeRGB: (UInt8, UInt8, UInt8) {
         switch self {
-        case .caledonia: return (238, 198, 48)
+        case .caledonia: return (238, 198, 44)
         case .rossetti: return (242, 240, 232)
         case .bourne: return (232, 118, 34)
         case .surrey: return (240, 240, 236)

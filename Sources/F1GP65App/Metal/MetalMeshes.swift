@@ -317,11 +317,11 @@ struct Lotus33Meshes {
         let brass = SIMD4<Float>(0.88, 0.66, 0.22, 1)
         let dark = SIMD4<Float>(0.05, 0.05, 0.06, 1)
         let tyreCol = SIMD4<Float>(0.045, 0.045, 0.048, 1)
-        let brg = SIMD4<Float>(0.04, 0.26, 0.11, 1)
+        let brg = SIMD4<Float>(0.025, 0.145, 0.060, 1) // authentic deep British Racing Green
         let yellow = SIMD4<Float>(0.94, 0.74, 0.10, 1)
         let white = SIMD4<Float>(0.95, 0.95, 0.91, 1)
 
-        // 1. Monocoque cigar-shaped body shell
+        // 1. Monocoque cigar-shaped body shell with sleek low-slung oval radiator mouth
         let paintB = MeshBuilder()
         let sections: [(z: Float, rx: Float, ry: Float, yc: Float)] = [
             (-1.82, 0.14, 0.13, 0.39),
@@ -330,24 +330,29 @@ struct Lotus33Meshes {
             (-0.68, 0.37, 0.28, 0.36),
             (-0.18, 0.38, 0.28, 0.35),
             ( 0.42, 0.36, 0.25, 0.33),
-            ( 1.02, 0.31, 0.21, 0.31),
-            ( 1.54, 0.23, 0.16, 0.29),
-            ( 1.88, 0.15, 0.12, 0.28),
-            ( 1.98, 0.09, 0.08, 0.28),
+            ( 0.90, 0.32, 0.215, 0.315),
+            ( 1.32, 0.275, 0.178, 0.295),
+            ( 1.68, 0.228, 0.140, 0.278),
+            ( 1.92, 0.182, 0.106, 0.268),
+            ( 2.00, 0.158, 0.088, 0.264), // crisp rolled outer oval intake lip
+            ( 1.98, 0.134, 0.066, 0.262), // lip inner edge curving into radiator mouth
+            ( 1.84, 0.128, 0.062, 0.262), // deep recessed intake throat
         ]
-        let ringN = 28
+        let ringN = 32
         var rings: [[(SIMD3<Float>, SIMD3<Float>)]] = []
-        for s in sections {
+        for (idx, s) in sections.enumerated() {
             var r: [(SIMD3<Float>, SIMD3<Float>)] = []
+            let isInwardLip = idx >= sections.count - 2
             for k in 0..<ringN {
                 let ang = Float(k) / Float(ringN) * 2 * .pi
                 let ca = cos(ang), sa = sin(ang)
                 let x = ca * s.rx
                 var y = sa * s.ry + s.yc
-                if sa < -0.5 { y = s.yc - s.ry * 0.78 + (sa + 0.5) * s.ry * 0.20 }
-                // Open cockpit recess
-                if s.z >= -0.36 && s.z <= 0.50 && sa > 0.58 { y -= 0.10 }
-                let n = simd_normalize(SIMD3<Float>(ca / max(s.rx, 0.05), sa / max(s.ry, 0.05), s.z > 1.7 ? 0.35 : (s.z < -1.6 ? -0.3 : 0.0)))
+                if sa < -0.45 && idx < 9 { y = s.yc - s.ry * 0.80 + (sa + 0.45) * s.ry * 0.18 }
+                // Open cockpit recess behind z = 0.44
+                if s.z >= -0.36 && s.z <= 0.46 && sa > 0.56 { y -= 0.10 }
+                var n = simd_normalize(SIMD3<Float>(ca / max(s.rx, 0.05), sa / max(s.ry, 0.05), s.z > 1.8 ? 0.40 : (s.z < -1.6 ? -0.30 : 0.0)))
+                if isInwardLip { n = -n }
                 r.append((SIMD3(x, y, s.z), n))
             }
             rings.append(r)
@@ -360,13 +365,11 @@ struct Lotus33Meshes {
                 paintB.tri(a.0, d.0, c.0, n0: a.1, n1: d.1, n2: c.1, col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
             }
         }
-        // Tail & nose caps
+        // Tail cap (nose is now a real recessed hollow oval intake — NOT a green plug!)
         let tailC = SIMD3<Float>(0, 0.39, -1.84)
-        let noseC = SIMD3<Float>(0, 0.28, 1.99)
         for k in 0..<ringN {
             let kn = (k + 1) % ringN
             paintB.tri(tailC, rings[0][k].0, rings[0][kn].0, n0: SIMD3(0,0,-1), n1: SIMD3(0,0,-1), n2: SIMD3(0,0,-1), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
-            paintB.tri(noseC, rings.last![kn].0, rings.last![k].0, n0: SIMD3(0,0,1), n1: SIMD3(0,0,1), n2: SIMD3(0,0,1), col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
         }
 
         // 1b. Sleek contoured monocoque cockpit side coaming lips & scuttle cowl
@@ -398,23 +401,42 @@ struct Lotus33Meshes {
                 }
             }
         }
-        // Curved BRG front scuttle deck closing smoothly under the Perspex windscreen base
-        let scutSegs = 16
+        // Watertight sculpted BRG front scuttle deck & inner bulkhead sealing the cockpit cleanly
+        // (NO see-through gaps either side of the yellow stripe!)
+        let scutSegs = 20
         for i in 0..<scutSegs {
             let t0 = -1.0 + 2.0 * Float(i) / Float(scutSegs)
             let t1 = -1.0 + 2.0 * Float(i + 1) / Float(scutSegs)
             func sp(_ t: Float, _ zOff: Float, _ yDrop: Float) -> SIMD3<Float> {
-                let x = sin(t * 1.25) * 0.345
-                let z = 0.51 - 0.16 * (t * t) + zOff
-                let y = 0.586 - 0.026 * (t * t) - yDrop
+                let x = sin(t * 1.25) * 0.348
+                let z = 0.56 - 0.16 * (t * t) + zOff
+                let y = 0.588 - 0.036 * (t * t) - yDrop
                 return SIMD3(x, y, z)
             }
-            paintB.quad(sp(t0, -0.05, 0.015), sp(t0, 0.09, 0.022), sp(t1, 0.09, 0.022), sp(t1, -0.05, 0.015),
+            // Top forward deck curving down seamlessly into the nosecone
+            paintB.quad(sp(t0, -0.06, 0.008), sp(t0, 0.18, 0.044), sp(t1, 0.18, 0.044), sp(t1, -0.06, 0.008),
                         col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+            // Rear downward cockpit apron wall sealing right behind the dash/scuttle lip
+            let rTop0 = sp(t0, -0.06, 0.008), rTop1 = sp(t1, -0.06, 0.008)
+            let rBot0 = SIMD3<Float>(rTop0.x * 0.94, 0.36, rTop0.z - 0.02)
+            let rBot1 = SIMD3<Float>(rTop1.x * 0.94, 0.36, rTop1.z - 0.02)
+            paintB.quad(rBot0, rTop0, rTop1, rBot1, col: brg, mat: MatID.carPaint, metallic: 0.16, roughness: 0.22)
+            // Forward skirt dropping seamlessly into the cigar fuselage flanks
+            let fTop0 = sp(t0, 0.18, 0.044), fTop1 = sp(t1, 0.18, 0.044)
+            let fBot0 = SIMD3<Float>(fTop0.x * 0.98, 0.38, fTop0.z + 0.04)
+            let fBot1 = SIMD3<Float>(fTop1.x * 0.98, 0.38, fTop1.z + 0.04)
+            paintB.quad(fTop0, fBot0, fBot1, fTop1, col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18)
+        }
+        // Solid side cheek closure panels beneath the scuttle shoulders
+        for side in [Float(-1), Float(1)] {
+            paintB.quad(
+                SIMD3(side * 0.320, 0.560, 0.40), SIMD3(side * 0.320, 0.548, 0.74),
+                SIMD3(side * 0.345, 0.350, 0.74), SIMD3(side * 0.345, 0.350, 0.40),
+                col: brg, mat: MatID.carPaint, metallic: 0.18, roughness: 0.18
+            )
         }
 
-        // 2. Racing stripe (rear engine deck + front nosecone — NOT across cockpit!)
-        // Winding gives outward +Y normal so sunlit Lotus Yellow glows cleanly!
+        // 2. Racing stripe (rear engine deck + continuous front nosecone flowing right over the oval lip!)
         let stripeB = MeshBuilder()
         func addStripe(_ pts: [(Float, Float, Float)]) {
             for i in 0..<(pts.count - 1) {
@@ -427,14 +449,21 @@ struct Lotus33Meshes {
             }
         }
         addStripe([(-1.60, 0.068, 0.592), (-1.18, 0.078, 0.628), (-0.68, 0.082, 0.648), (-0.40, 0.076, 0.640)])
-        addStripe([(0.54, 0.072, 0.580), (1.02, 0.068, 0.528), (1.54, 0.060, 0.458), (1.88, 0.052, 0.404), (1.97, 0.042, 0.368)])
-        // Nose radiator lip ring
-        stripeB.torusZ(center: SIMD3(0, 0.28, 1.94), majorR: 0.105, minorR: 0.022, majorSegs: 24, minorSegs: 10, scale: SIMD3(1.18, 0.72, 1.0), col: yellow, mat: MatID.carPaint, metallic: 0.12, roughness: 0.22)
+        addStripe([
+            (0.49, 0.072, 0.584),
+            (0.74, 0.071, 0.550),
+            (0.90, 0.069, 0.533),
+            (1.32, 0.064, 0.476),
+            (1.68, 0.056, 0.422),
+            (1.92, 0.050, 0.378),
+            (2.002, 0.044, 0.353),
+            (1.982, 0.040, 0.329),
+        ])
 
-        // 3. Mechanical details (wishbones, exhausts, Climax V8 cam covers, 8 brass trumpets, roll hoop, mirrors, grille, roundel)
+        // 3. Mechanical details (wishbones, exhausts, V8 cam covers, 8 brass trumpets, roll hoop, mirrors, radiator, roundel)
         let detB = MeshBuilder()
-        // Recessed dark radiator mesh
-        detB.ellipsoid(center: SIMD3(0, 0.28, 1.91), radii: SIMD3(0.11, 0.068, 0.05), stacks: 6, slices: 12, col: dark, mat: MatID.metal, metallic: 0.3, roughness: 0.7)
+        // Recessed dark flat radiator core inside the hollow oval nose intake
+        detB.ellipsoid(center: SIMD3(0, 0.262, 1.90), radii: SIMD3(0.142, 0.068, 0.030), stacks: 6, slices: 16, col: dark, mat: MatID.metal, metallic: 0.25, roughness: 0.85)
         // Dark cockpit interior floor & brushed-alloy inner monocoque side walls
         detB.box(center: SIMD3(0, 0.36, 0.10), half: SIMD3(0.24, 0.08, 0.36), col: dark, mat: MatID.tyre, roughness: 0.9)
         let innerWall = SIMD4<Float>(0.24, 0.25, 0.27, 1)
@@ -445,8 +474,8 @@ struct Lotus33Meshes {
                 detB.ellipsoid(center: SIMD3(side * 0.255, 0.558, rz), radii: SIMD3(0.005, 0.005, 0.005), stacks: 4, slices: 6, col: chrome, mat: MatID.metal, metallic: 0.96, roughness: 0.15)
             }
         }
-        // Number roundel on nose
-        detB.ellipsoid(center: SIMD3(0, 0.48, 1.32), radii: SIMD3(0.13, 0.018, 0.16), stacks: 6, slices: 16, col: white, mat: MatID.carPaint, roughness: 0.28)
+        // Number roundel seated cleanly flush on nose slope (just behind the yellow tip like the #6 / #2 reference cars)
+        detB.ellipsoid(center: SIMD3(0, 0.448, 1.50), radii: SIMD3(0.135, 0.015, 0.175), stacks: 6, slices: 20, col: white, mat: MatID.carPaint, roughness: 0.28)
         // Exposed front & rear tubular chrome double wishbones
         for side in [Float(-1), Float(1)] {
             // Front
@@ -603,15 +632,20 @@ struct Lotus33Meshes {
         detB.torusZ(center: SIMD3(0, 0.58, -0.34), majorR: 0.21, minorR: 0.019, majorSegs: 20, minorSegs: 10, arcStart: 0, arcEnd: .pi, scale: SIMD3(0.92, 1.22, 1.0), col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.09)
         detB.tube(from: SIMD3(0, 0.835, -0.34), to: SIMD3(0, 0.56, -0.78), r0: 0.015, segs: 8, col: chrome, mat: MatID.metal, metallic: 0.98, roughness: 0.09)
 
-        // 3b. Curved wrap-around 1965 Perspex windscreen + riveted lower trim strip + delicate top edge bead
+        // 3b. Sleek swept-back wrap-around 1965 Perspex windscreen flush on the sealed cowl
+        // (lower rake, smoothly tapers down to the cockpit side coamings beside the mirrors!)
         let glassB = MeshBuilder()
-        let wsSegs = 24
+        let wsSegs = 28
         func wsBottom(_ t: Float) -> SIMD3<Float> {
-            SIMD3(sin(t * 1.25) * 0.335, 0.568 - 0.022 * (t * t), 0.515 - 0.165 * (t * t))
+            let x = sin(t * 1.24) * 0.322
+            let z = 0.562 - 0.195 * (t * t)
+            let y = 0.582 - 0.024 * (t * t)
+            return SIMD3(x, y, z)
         }
         func wsTop(_ t: Float) -> SIMD3<Float> {
             let b = wsBottom(t)
-            return SIMD3(b.x * 0.97, 0.692 - 0.102 * (t * t), b.z - 0.068 * (1.0 - 0.35 * t * t))
+            let fade = max(0.0, 1.0 - t * t) // full height at front, sleekly tapers down to coaming sides!
+            return SIMD3(b.x * 0.96, b.y + 0.016 + 0.102 * fade, b.z - 0.095 * (0.40 + 0.60 * fade))
         }
         let perspexTint = SIMD4<Float>(0.76, 0.88, 0.94, 0.20)
         for i in 0..<wsSegs {

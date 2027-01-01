@@ -57,7 +57,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <array>
         <string>Simulation</string>
     </array>
-    <key>NSHumanReadableCopyright</key><string>Drive the 1965 Lotus 33 across four period British circuits in a standalone Metal 3D historic Formula 1 simulator.</string>
+    <key>NSHumanReadableCopyright</key><string>Historic mid-1960s Grand Prix simulator across four clean-room British circuits (Apple Metal 3D).</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>GCSupportedGameControllers</key>
     <array>

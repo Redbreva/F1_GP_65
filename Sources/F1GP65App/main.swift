@@ -43,11 +43,32 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
         }
     }
 
+    // Close-up front 3/4 view of the rebuilt nose, hollow oval intake, sealed cowl & swept screen
     sim.screen = .title; snap("01_title")
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1280, height: 720, now: 4.0) {
+        try? savePNG(rgba, width: 1280, height: 720, to: outDir.appendingPathComponent("01_title_wide.png"))
+        print("Saved 01_title_wide.png (1280x720)")
+    }
     sim.screen = .pits; sim.pitSliderIndex = 0
-    if let rgba = metal.renderOffscreen(sim: sim, width: 1600, height: 900, now: 4.0) {
-        try? savePNG(rgba, width: 1600, height: 900, to: outDir.appendingPathComponent("02_pits_wide.png"))
-        print("Saved 02_pits_wide.png (1600x900)")
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 810, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("02_pits_wide.png"))
+        print("Saved 02_pits_wide.png (1440x810)")
+    }
+    // Render standalone BRG & Brass shortcut bar PNGs (menu and racing states)
+    for (name, onTrack) in [("10_shortcut_bar_menu.png", false), ("11_shortcut_bar_racing.png", true)] {
+        if onTrack { sim.loadTrack(.silverstone65); sim.startPractice(demo: false) }
+        else { sim.screen = .title }
+        let bar = StripBarView(frame: NSRect(x: 0, y: 0, width: 1280, height: 50))
+        let bw = 1280, bh = 50
+        let cs = CGColorSpaceCreateDeviceRGB()
+        var buf = [UInt8](repeating: 0, count: bw * bh * 4)
+        if let cg = CGContext(data: &buf, width: bw, height: bh, bitsPerComponent: 8, bytesPerRow: bw * 4,
+                              space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) {
+            cg.translateBy(x: 0, y: CGFloat(bh)); cg.scaleBy(x: 1, y: -1)
+            bar.drawItems(AppStrip.items(sim: sim, hasController: true, joystick: true, fullScreen: false), in: cg, bounds: CGRect(x: 0, y: 0, width: bw, height: bh))
+            try? savePNG(buf, width: bw, height: bh, to: outDir.appendingPathComponent(name))
+            print("Saved \(name)")
+        }
     }
     sim.loadTrack(.silverstone65)
     sim.startPractice(demo: true)
@@ -241,49 +262,136 @@ final class PadRumble {
     }
 }
 
-// MARK: - Strip View & Live Metal 3D Viewport
+// MARK: - British Racing Green & Brass Shortcut Bar
 
 final class StripBarView: NSView {
     weak var app: AppDelegate?
-    private let stripPic = StripPicture()
     override var isFlipped: Bool { true }
+    private var hoverIndex: Int? = nil
 
-    /// Always keep the F-key strip strictly 1024:64 (16:1) centred horizontally so text NEVER stretches in Full Screen.
-    func stripDrawRect() -> CGRect {
-        let h = max(1, bounds.height)
-        let idealW = h * (1024.0 / 64.0)
-        if idealW <= bounds.width {
-            return CGRect(x: (bounds.width - idealW) * 0.5, y: 0, width: idealW, height: h)
-        } else {
-            let w = max(1, bounds.width)
-            let fitH = w * (64.0 / 1024.0)
-            return CGRect(x: 0, y: (h - fitH) * 0.5, width: w, height: fitH)
+    private func itemRects(_ items: [ShortcutItem], in bounds: CGRect) -> [CGRect] {
+        guard !items.isEmpty else { return [] }
+        let padX: CGFloat = 10
+        let gap: CGFloat = 6
+        let usableW = max(1, bounds.width - padX * 2 - gap * CGFloat(items.count - 1))
+        let itemW = usableW / CGFloat(items.count)
+        let h = max(1, bounds.height - 10)
+        return (0..<items.count).map { i in
+            CGRect(x: padX + CGFloat(i) * (itemW + gap), y: 5, width: itemW, height: h)
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let app, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.setFillColor(.black)
+        drawItems(app.currentShortcutItems(), in: ctx, bounds: bounds)
+    }
+
+    func drawItems(_ items: [ShortcutItem], in ctx: CGContext, bounds: CGRect) {
+        let rects = itemRects(items, in: bounds)
+
+        // Deep British Racing Green gradient bar with thin brushed-brass lower trim
+        let barCol = CGColor(red: 0.032, green: 0.095, blue: 0.056, alpha: 1)
+        ctx.setFillColor(barCol)
         ctx.fill(bounds)
-        let rect = stripDrawRect()
-        let stripW = max(1, Int((rect.width * (window?.backingScaleFactor ?? 1)).rounded()))
-        if let sCG = stripPic.image(app.currentStripLook(), width: stripW) {
-            ctx.saveGState()
-            ctx.translateBy(x: 0, y: rect.maxY + rect.minY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(sCG, in: rect)
-            ctx.restoreGState()
+        ctx.setFillColor(CGColor(red: 0.78, green: 0.66, blue: 0.28, alpha: 0.72))
+        ctx.fill(CGRect(x: 0, y: bounds.height - 1.5, width: bounds.width, height: 1.5))
+
+        for (i, item) in items.enumerated() {
+            let r = rects[i]
+            let isHover = (hoverIndex == i && item.enabled)
+            let fill: CGColor
+            let stroke: CGColor
+            if !item.enabled {
+                fill = CGColor(red: 0.05, green: 0.08, blue: 0.06, alpha: 0.55)
+                stroke = CGColor(red: 0.22, green: 0.30, blue: 0.24, alpha: 0.38)
+            } else if item.active {
+                fill = CGColor(red: 0.11, green: 0.32, blue: 0.17, alpha: 0.96)
+                stroke = CGColor(red: 0.94, green: 0.80, blue: 0.34, alpha: 0.95)
+            } else if isHover {
+                fill = CGColor(red: 0.09, green: 0.22, blue: 0.13, alpha: 0.96)
+                stroke = CGColor(red: 0.84, green: 0.74, blue: 0.38, alpha: 0.75)
+            } else {
+                fill = CGColor(red: 0.055, green: 0.135, blue: 0.082, alpha: 0.92)
+                stroke = CGColor(red: 0.42, green: 0.50, blue: 0.38, alpha: 0.52)
+            }
+            let p = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
+            ctx.setFillColor(fill); ctx.addPath(p); ctx.fillPath()
+            ctx.setStrokeColor(stroke); ctx.setLineWidth(item.active ? 1.5 : 1.0); ctx.addPath(p); ctx.strokePath()
+
+            let alpha: CGFloat = item.enabled ? 1.0 : 0.38
+            let badgeCol = item.active
+                ? NSColor(red: 0.98, green: 0.84, blue: 0.32, alpha: alpha)
+                : NSColor(red: 0.90, green: 0.88, blue: 0.80, alpha: alpha)
+            let titleCol = item.active
+                ? NSColor(red: 1.0, green: 0.97, blue: 0.86, alpha: alpha)
+                : NSColor(red: 0.78, green: 0.86, blue: 0.79, alpha: alpha)
+            let statCol = NSColor(red: 0.95, green: 0.82, blue: 0.34, alpha: alpha)
+
+            // Keycap pill at top of button
+            let badgeFont = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, 9.5, nil)
+            let bAttr = CFAttributedStringCreate(nil, item.keyBadge as CFString, [kCTFontAttributeName: badgeFont, kCTForegroundColorAttributeName: badgeCol.cgColor] as CFDictionary)!
+            let bLine = CTLineCreateWithAttributedString(bAttr)
+            let bW = CGFloat(CTLineGetTypographicBounds(bLine, nil, nil, nil))
+            let kw = min(r.width - 8, max(24, bW + 10))
+            let kRect = CGRect(x: r.midX - kw * 0.5, y: r.minY + 3.5, width: kw, height: 14)
+            let kp = CGPath(roundedRect: kRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
+            ctx.setFillColor(CGColor(red: 0.02, green: 0.05, blue: 0.03, alpha: item.enabled ? 0.75 : 0.35))
+            ctx.addPath(kp); ctx.fillPath()
+            ctx.setStrokeColor(badgeCol.withAlphaComponent(item.active ? 0.75 : 0.32).cgColor)
+            ctx.setLineWidth(0.75); ctx.addPath(kp); ctx.strokePath()
+
+            func drawCtr(_ line: CTLine, cx: CGFloat, baseY: CGFloat) {
+                let lw = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                ctx.saveGState()
+                ctx.translateBy(x: cx - lw * 0.5, y: baseY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.textPosition = .zero
+                CTLineDraw(line, ctx)
+                ctx.restoreGState()
+            }
+            drawCtr(bLine, cx: r.midX, baseY: kRect.minY + 10.5)
+
+            let mainText = item.status.isEmpty ? item.title : "\(item.title)"
+            let tFont = CTFontCreateWithName("HelveticaNeue-CondensedBold" as CFString, 10.0, nil)
+            let tAttr = CFAttributedStringCreate(nil, mainText as CFString, [kCTFontAttributeName: tFont, kCTForegroundColorAttributeName: titleCol.cgColor] as CFDictionary)!
+            let tLine = CTLineCreateWithAttributedString(tAttr)
+            if item.status.isEmpty {
+                drawCtr(tLine, cx: r.midX, baseY: r.minY + 31.5)
+            } else {
+                drawCtr(tLine, cx: r.midX, baseY: r.minY + 27.5)
+                let sFont = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, 8.2, nil)
+                let sAttr = CFAttributedStringCreate(nil, item.status as CFString, [kCTFontAttributeName: sFont, kCTForegroundColorAttributeName: statCol.cgColor] as CFDictionary)!
+                let sLine = CTLineCreateWithAttributedString(sAttr)
+                drawCtr(sLine, cx: r.midX, baseY: r.minY + 37.5)
+            }
         }
     }
 
-    override func mouseDown(with event: NSEvent) {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for a in trackingAreas { removeTrackingArea(a) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let app else { return }
         let p = convert(event.locationInWindow, from: nil)
-        let rect = stripDrawRect()
-        guard rect.contains(p) else { return }
-        let xn = Float((p.x - rect.minX) / max(1, rect.width))
-        let yn = Float((p.y - rect.minY) / max(1, rect.height))
-        if let idx = StripLayout.buttonAt(xn, yn) {
-            app?.pressFunctionKey(idx + 1)
+        let rects = itemRects(app.currentShortcutItems(), in: bounds)
+        let next = rects.firstIndex { $0.contains(p) }
+        if next != hoverIndex { hoverIndex = next; needsDisplay = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoverIndex != nil { hoverIndex = nil; needsDisplay = true }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let app else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let items = app.currentShortcutItems()
+        let rects = itemRects(items, in: bounds)
+        if let idx = rects.firstIndex(where: { $0.contains(p) }), items[idx].enabled {
+            app.performShortcut(items[idx].action)
         }
     }
 }
@@ -295,8 +403,7 @@ final class RootContainerView: NSView {
     override func layout() {
         super.layout()
         guard let mtkView, let stripView else { return }
-        // Proportional strip height (never taller than 68 pt or stretched beyond 16:1 width)
-        let stripH = round(min(68.0, max(40.0, min(bounds.height * (64.0 / 832.0), bounds.width * (64.0 / 1024.0)))))
+        let stripH: CGFloat = 50.0
         stripView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: stripH)
         mtkView.frame = NSRect(x: 0, y: stripH, width: bounds.width, height: max(1, bounds.height - stripH))
     }
@@ -333,6 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
     private var heldKeys = Set<UInt16>()
     private var pendingShiftUp = false
     private var pendingShiftDown = false
+    private var pendingStarterPulse: Double = 0
     private var joystickMode = false
     private var userChoseInputMode = false
 
@@ -372,7 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let rect = NSRect(x: screenFrame.midX - w * 0.5, y: screenFrame.midY - h * 0.5, width: w, height: h)
 
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "F1 GP 65 — 1965 Lotus 33 (Metal 3D)"
+        window.title = "F1 GP 65 — Historic Grand Prix Simulator"
         window.minSize = NSSize(width: 800, height: 480)
 
         let container = RootContainerView(frame: NSRect(x: 0, y: 0, width: w, height: h))
@@ -451,9 +559,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
 
     private var hasController: Bool { !GCController.controllers().isEmpty }
 
-    func currentStripLook() -> StripLook {
-        let btns = AppStrip.buttons(sim: sim, hasController: hasController, joystick: joystickMode, fullScreen: window.styleMask.contains(.fullScreen))
-        return AppStrip.look(btns)
+    func currentShortcutItems() -> [ShortcutItem] {
+        AppStrip.items(sim: sim, hasController: hasController, joystick: joystickMode, fullScreen: window.styleMask.contains(.fullScreen))
+    }
+
+    func performShortcut(_ action: ShortcutAction) {
+        switch action {
+        case .playOrResume: pressFunctionKey(1)
+        case .pause: pressFunctionKey(2)
+        case .sound: pressFunctionKey(3)
+        case .pits: pressFunctionKey(4)
+        case .racingLine: pressFunctionKey(5)
+        case .trackMap: pressFunctionKey(6)
+        case .demo: pressFunctionKey(7)
+        case .controlMode: pressFunctionKey(8)
+        case .endOrRetire: pressFunctionKey(9)
+        case .fullScreen: pressFunctionKey(10)
+        case .tracks: pressFunctionKey(11)
+        case .cleanHUD: pressFunctionKey(12)
+        case .camera: menuCamera()
+        case .starter: pendingStarterPulse = 0.85
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -486,6 +612,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         var input = gatherInput()
         input.shiftUp = pendingShiftUp; pendingShiftUp = false
         input.shiftDown = pendingShiftDown; pendingShiftDown = false
+        if pendingStarterPulse > 0 {
+            input.starter = true
+            pendingStarterPulse = max(0, pendingStarterPulse - dt)
+        }
 
         sim.tick(frameDT: dt, rawInput: input)
         audio.update(sim: sim)
