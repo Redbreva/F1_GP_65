@@ -410,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About F1 GP 65", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About F1 GP 65", action: #selector(menuAbout), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit F1 GP 65", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -424,6 +424,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MTKViewDelegate {
         gameItem.submenu = gameMenu
         main.addItem(gameItem)
         NSApp.mainMenu = main
+    }
+
+    @objc private func menuAbout() {
+        let text = NSMutableAttributedString(
+            string: "Standalone mid-1960s Formula 1 simulator (Apple Metal 3D PBR).\n\n"
+                + "Source code licensed under the MIT License.\n"
+                + "Circuit geometries & building positions derived from OpenStreetMap data\n"
+                + "(© OpenStreetMap contributors, ODbL).\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]
+        )
+        let link = NSAttributedString(
+            string: "https://www.openstreetmap.org/copyright",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11),
+                .link: URL(string: "https://www.openstreetmap.org/copyright")!,
+            ]
+        )
+        text.append(link)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: text])
     }
 
     @objc private func menuCamera() { metalRenderer.cameraMode = metalRenderer.cameraMode == .cockpit ? .chase : .cockpit }

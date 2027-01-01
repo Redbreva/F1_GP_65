@@ -1047,7 +1047,8 @@ final class MetalRenderer {
                 }
                 ctx.closePath(); ctx.strokePath()
             }
-            drawString(ctx, "1–\(ids.count) / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 46, size: 14, bold: true, color: cream)
+            drawString(ctx, "1–\(ids.count) / D-PAD · SPACE / CROSS · F7 DEMO LAP", x: w * 0.5 - 190, y: h - 54, size: 14, bold: true, color: cream)
+            drawString(ctx, "Track data © OpenStreetMap contributors (ODbL) · openstreetmap.org/copyright", x: w * 0.5 - 220, y: h - 28, size: 11, bold: false, color: NSColor(white: 0.78, alpha: 0.85))
 
         case .session:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.65))

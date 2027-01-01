@@ -1,48 +1,50 @@
 ---
 title: F1 GP 65
-subtitle: Historic Formula 1 Simulator — Version 1.1
-cover: ../06_silverstone65_pits.png
-cover_alt: 1965 Lotus 33 cockpit view on Silverstone 65 pit straight
+subtitle: Historic Formula 1 Simulator — User Guide
+cover: ../05_silverstone65.png
+cover_alt: 1965 Lotus 33 cockpit view with live bullet mirrors on Silverstone 65
 palette: 0E3B21 1E6B3C E6F0E8
 ---
 
-A standalone, **Hi-Res-only** mid-1960s Formula 1 simulator for macOS, built around the **1965 Lotus 33** (*Caledonia 33 Climax V8* in British Racing Green and Lotus Yellow) with real-time **Apple Metal 3D PBR** graphics, procedural V8 audio, and PS5 DualSense / Xbox controller support with rumble.
+A standalone, **Hi-Res-only** mid-1960s Formula 1 simulator for macOS, built around the **1965 Lotus 33** (*Caledonia 33 Climax V8* in British Racing Green and yellow) with real-time **Apple Metal 3D PBR** graphics, live spun-chrome bullet rear-view mirrors, procedural V8 audio, and PS5 DualSense / Xbox controller support with rumble.
 
-There is no Classic 8-bit mode and zero external downloads required — everything runs natively on Apple silicon (macOS 14 or later).
+There is no Classic 8-bit mode and zero external downloads required — everything runs natively on Apple silicon (macOS 14 or later) in a freely resizable widescreen window.
 
 # About F1 GP 65
 
 Inspired by the golden 1.5-litre Formula 1 era, **F1 GP 65** models a wingless 1965 Grand Prix car running on narrow Dunlop R6 bias-ply tyres:
 
-- **120 Hz floating-point physics:** Zero aerodynamic downforce, slim monocoque quadratic drag, progressive four-wheel drift, longitudinal nose-dive under braking and squat under acceleration, clutch slip (non-stalling Reverse to 1st shifts), and stall-in-gear protection.
+- **120 Hz floating-point physics:** Zero aerodynamic downforce, slim monocoque quadratic drag, progressive four-wheel drift, longitudinal nose-dive under braking and squat under acceleration, clutch slip (non-stalling Reverse to 1st shifts), stall-in-gear protection, and stalled-car clip damping.
 - **Coventry Climax FWMV Mk VI V8:** 1.5-litre 4-valve 90° V8 (~212 bhp @ 10,300 rpm, ~161 Nm @ 8,900 rpm, ~158 mph top speed) with a warm procedural harmonic V8 exhaust synth, starter motor, and stereo Doppler-shifted rival engines.
-- **Apple Metal 3D PBR renderer:** Cook-Torrance GGX shading with clearcoat lacquer, 2048×2048 PCF soft shadows, golden-hour sky dome with clouds, solid further-back 3-rail catch fences (`15 m`), solid realistic British oaks, elms, and Scots pines (`≥ 12.2 m` off-track), grandstands, 1965 open-bay brick pit garages, and live orbiting showroom menus.
-- **Authentic Lotus 33 cockpit:** Low reclined bathtub viewpoint, enclosed British Racing Green monocoque side coamings with riveted alloy inner walls, curved translucent Perspex wrap-around windscreen, bolted chrome bullet mirrors, oxblood leather 3-spoke steering wheel in front of the curved crackle-black dash, front-and-centre Smiths tachometer rotated so the **10,200 rpm** redline points straight up at **12 o'clock**, Dymo-labelled lamps and toggles (`OIL`, `IGN`, `SHIFT`, `BRK`, `PUMP`), and a **Practice-only skid-icon `GRIP` warning bulb**. The entire cockpit — nose, windscreen, mirrors, wheel, and dashboard — bounces rigidly together over kerbs, grass, and impacts.
-- **DualSense / Xbox rumble:** Overlapping one-shot CoreHaptics pulses for amber/red G-force grip warnings (synced to the `GRIP` skid bulb), rhythmic kerb rumble-strip chatter, grass bumps, and solid fence/tree impacts.
+- **Apple Metal 3D PBR renderer:** Cook-Torrance GGX shading with clearcoat lacquer, 2048×2048 PCF soft shadows, continuous rolling countryside heightfield terrain, **unique lighting, sky, cloud, fence, tree, and grandstand/pit-garage themes for every circuit**, solid catch fences (`15 m`), solid multi-species trees (`≥ 12.2 m` off-track), and live orbiting showroom menus.
+- **Authentic Lotus 33 cockpit & live mirrors:** Low reclined bathtub viewpoint, enclosed British Racing Green monocoque side coamings with riveted alloy inner walls, curved translucent Perspex wrap-around windscreen, **sculpted spun-chrome Raydyot bullet mirrors with live `384×384` rear-view reflections**, oxblood leather 3-spoke steering wheel in front of the curved crackle-black dash, front-and-centre Smiths tachometer rotated so the **10,200 rpm** redline points straight up at **12 o'clock**, Dymo-labelled lamps and toggles (`OIL`, `IGN`, `SHIFT`, `BRK`, `PUMP`), and a **Practice-only skid-icon `GRIP` warning bulb**. The entire cockpit bounces rigidly together over kerbs, grass, and impacts.
+- **DualSense / Xbox rumble:** Overlapping one-shot CoreHaptics pulses for amber/red G-force grip warnings (synced to the `GRIP` skid bulb), rhythmic kerb chatter, grass bumps, and solid fence/tree impacts.
+- **Pure Pursuit Demo Run (`F7`):** Speed-adaptive auto-driver with full kinematic braking lookahead, yaw damping, slide throttle feathering, and clean gear changes across all four circuits.
 
 \pagebreak
 
 # Gallery
 
-| ![Title showroom](../01_title.png) | ![Select Circuit (5 tracks)](../04_tracks_menu.png) |
+| ![Title showroom](../01_title.png) | ![Select Circuit (4 clean-room tracks)](../04_tracks_menu.png) |
 |---|---|
-| ![The Pits setup sliders](../02_pits_wide.png) | ![Silverstone cockpit view](../03_silverstone_cockpit_wide.png) |
-| ![Silverstone 65 pit straight](../06_silverstone65_pits.png) | ![Silverstone 65 chase camera](../07_silverstone65_chase.png) |
-| ![Brands Hatch downhill corner](../05_brands_corner.png) | ![Silverstone 4:3 cockpit](../03_silverstone_cockpit.png) |
+| ![The Pits setup sliders](../02_pits_wide.png) | ![Silverstone 65 cockpit & live mirrors](../05_silverstone65.png) |
+| ![Brands Hatch 64 Surtees — live mirrors with rivals](../07_brands64_surtees_mirrors.png) | ![Silverstone 65 chase camera](../06_silverstone65_chase.png) |
+| ![Oulton Park 63 — white estate railings & morning mist](../08_oulton63.png) | ![Snetterton 63 — concrete/steel rails & hangar pits](../09_snetterton63.png) |
 
 \pagebreak
 
-# Circuits
+# Clean-Room Historic Circuits
 
-| Circuit | Length | Width | 1960s History & Notes | Recommended Setup |
+All four circuits are built independently from **OpenStreetMap** geometry and building footprints (**© OpenStreetMap contributors, ODbL** — https://www.openstreetmap.org/copyright). Each circuit has its own time-of-day sunlight, sky mood, cloud cover, fence style, tree species mix, and grandstand/pit-garage architecture:
+
+| Circuit | Length | Width | Visual Theme & 1960s Layout | Recommended Setup |
 |---|---|---|---|---|
-| **Silverstone** | 4.73 km | 13.3 m | Classic Revs layout for comparison | `27 / 25 / 19` |
-| **Silverstone 65** | 4.71 km | 13.7 m | Clean-room 1965 RAF perimeter (OSM ODbL), 18 grandstands & 4 pit garages | `27 / 25 / 19` |
-| **Brands Hatch** | 4.21 km | 9.6 m | 1964 British GP (Lotus 25 pole `1:38.1`) | `18 / 24 / 21` |
-| **Oulton Park** | 3.77 km | 9.1 m | 1963 International Gold Cup | `19 / 23 / 20` |
-| **Snetterton** | 3.16 km | 9.3 m | 1963 Lombank Trophy | `24 / 24 / 19` |
+| **Silverstone 65** | 4.71 km | 13.7 m | High-summer RAF airfield, brown 3-rail timber fence, brick pit garages | `27 / 25 / 19` |
+| **Brands Hatch 64** | 3.90 km | 10.2 m | Golden late-afternoon Kent amphitheatre (`20.8 m` hills), green MSV rails, dense woodland | `18 / 24 / 21` |
+| **Oulton Park 63** | 4.30 km | 9.4 m | Crisp misty morning Cheshire parkland (pre-chicane), white estate railings, red-brick stands | `19 / 23 / 20` |
+| **Snetterton 63** | 3.19 km | 10.4 m | Brisk silver-blue Norfolk RAF airfield, concrete/steel perimeter rails, hangar pit bays | `24 / 24 / 19` |
 
-*`Silverstone 65` geometry and building positions © OpenStreetMap contributors (ODbL), built independently via `tools/build_silverstone65.py` with the pre-1991/2010 Becketts, Club, Abbey, and Farm Straight perimeter (`4,709.7 m` vs official `4,710.6 m`).*
+*Unscaled real GPS footprints are preserved (`Brands Hatch 64`: `3.90 km` vs `4.265 km` pre-1976; `Oulton Park 63`: `4.30 km` vs `4.443 km` in 1963).*
 
 # Dashboard & Warning Bulbs
 
@@ -118,8 +120,9 @@ Adjusts front-vs-rear roll stiffness and lateral grip balance through the progre
 
 In **The Pits**, use `↑`/`↓` to select a slider, `←`/`→` to adjust (`⇧` for steps of 5), **`R`** or **`Y`/`Triangle`** for the circuit's recommended baseline, and `Space`, `Return`, or `Cross`/`A` to head out onto the track.
 
-## Installation & Notes
+## Licence, Attribution & Notes
 
-- **Install:** Open `F1-GP-65-v1.1-macOS-arm64.dmg` and drag **F1 GP 65** to Applications (or unzip the `.zip`). Requires an Apple silicon Mac with **macOS 14 or later**.
-- **Gatekeeper:** The app is signed ad hoc rather than notarised. On first launch, right-click **F1 GP 65.app** and choose **Open**, or allow it in **System Settings › Privacy & Security**.
-- **Crashes & Stalls:** Hitting the solid catch fence or a solid tree trunk resets the car gently inside the verge in **Neutral** ready to pull away. Stalls keep your selected gear; shifting between **Reverse**, **Neutral**, and **1st** slips smoothly without stalling.
+- **Source code:** MIT License — © 2026–2027 Mark Bright.
+- **Track data:** Derived independently from OpenStreetMap (**© OpenStreetMap contributors**), licensed under the Open Data Commons Open Database License (ODbL): https://www.openstreetmap.org/copyright
+- **Gatekeeper:** Ad hoc signed rather than notarised. On first launch, right-click **F1 GP 65.app** and choose **Open**, or allow it in **System Settings › Privacy & Security**.
+- **Crashes & Stalls:** Hitting the solid catch fence or a solid tree trunk resets the car gently inside the verge in **Neutral**. Stalls keep your selected gear; shifting between **Reverse**, **Neutral**, and **1st** slips smoothly without stalling, and stalled cars do not keep spinning if clipped on full lock.
