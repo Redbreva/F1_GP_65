@@ -48,6 +48,7 @@ public struct RivalCar: Sendable {
     public var finished: Bool = false
     public var totalTime: Double = 0
     public var retired: Bool = false
+    public var passedHalfway: Bool = false
     /// Estimated RPM for Doppler-shifted rival V8 sound
     public var estRPM: Double {
         let mph = speed * 2.23693629
@@ -122,6 +123,7 @@ public final class GameSim {
     public var rivals: [RivalCar] = []
     public var gridOrder: [Int] = Array(0..<20) // driver IDs in P1..P20 order
     public var standings: [Int] = Array(0..<20)
+    public var qualifyingTimes: [Int: Double] = [:]
 
     // Timing & progress
     public var sessionTime: Double = 0
@@ -222,9 +224,18 @@ public final class GameSim {
             let jitter = (Double((rng >> 16) & 0xFF) / 255.0 - 0.5) * 1.4
             rivals[i].bestLap = baseLap / skillFactor + jitter
         }
-        var times: [(Int, Double)] = [(0, bestLapTime ?? 999.0)]
+        qualifyingTimes.removeAll()
+        var times: [(Int, Double)] = []
+        if let pt = bestLapTime {
+            qualifyingTimes[0] = pt
+            times.append((0, pt))
+        } else {
+            times.append((0, 999.0))
+        }
         for r in rivals {
-            times.append((r.profile.id, r.bestLap ?? 999.0))
+            let t = r.bestLap ?? 999.0
+            if r.bestLap != nil { qualifyingTimes[r.profile.id] = t }
+            times.append((r.profile.id, t))
         }
         times.sort { $0.1 < $1.1 }
         gridOrder = times.map { $0.0 }
@@ -495,9 +506,13 @@ public final class GameSim {
             let prevS = rivals[i].trackS
             let nextS = track.wrapS(prevS + rivals[i].speed * dt)
             rivals[i].trackS = nextS
+            if nextS > len * 0.42 && nextS < len * 0.65 {
+                rivals[i].passedHalfway = true
+            }
             if nextS < prevS - len * 0.5 {
                 let lapT = sessionTime - rivals[i].currentLapStart
-                if lapT > 15.0 {
+                let minValidLap = max(25.0, track.estimatedLapSeconds * 0.65)
+                if rivals[i].passedHalfway && lapT > minValidLap {
                     if rivals[i].bestLap == nil || lapT < rivals[i].bestLap! {
                         rivals[i].bestLap = lapT
                     }
@@ -512,6 +527,7 @@ public final class GameSim {
                         rivals[i].lap += 1
                     }
                 }
+                rivals[i].passedHalfway = false
                 rivals[i].currentLapStart = sessionTime
             }
 

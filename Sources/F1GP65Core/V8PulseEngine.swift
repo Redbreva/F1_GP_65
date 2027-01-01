@@ -103,52 +103,51 @@ public final class V8PulseEngine {
         let load = 0.28 + 0.72 * throttle
         let revNorm = min(1.0, max(0.0, (rpm - 1400.0) / 9200.0))
 
-        // Classic 1.5L 90° V8 harmonic spectrum (smooth sine partials = rich purr & singing howl, zero mosquito buzz!)
-        // Order 8 = primary firing rate (4 pulses/rev)
-        // Order 4 = V8 bank-to-bank growl (2 pulses/rev)
-        // Order 2 = subtle lumpy idle/midrange burble
-        let o2  = sinf(p * 2.0) * (0.24 - 0.10 * revNorm)
-        let o4  = sinf(p * 4.0 + 0.35) * (0.34 - 0.08 * revNorm)
-        let o6  = sinf(p * 6.0 + 0.9) * (0.14 + 0.08 * revNorm)
-        let o8  = sinf(p * 8.0) * (0.58 + 0.20 * revNorm)
-        let o12 = sinf(p * 12.0 + 0.5) * (0.16 + 0.14 * load * revNorm)
-        let o16 = sinf(p * 16.0 + 1.1) * (0.18 * load + 0.12 * revNorm)
-        let o24 = sinf(p * 24.0) * (0.065 * load * revNorm)
+        // Rich, warm, throaty 1965 1.5L V8 harmonic spectrum:
+        // Emphasis on lower orders (1/2/4/8) for chesty mechanical burble & bark,
+        // strongly taming upper orders (12/16) so it NEVER buzzes like a wasp!
+        let o1  = sinf(p * 1.0) * (0.14 - 0.05 * revNorm)
+        let o2  = sinf(p * 2.0) * (0.36 - 0.12 * revNorm)
+        let o4  = sinf(p * 4.0 + 0.35) * (0.48 - 0.10 * revNorm)
+        let o6  = sinf(p * 6.0 + 0.9) * (0.12 + 0.05 * revNorm)
+        let o8  = sinf(p * 8.0) * (0.50 + 0.16 * revNorm)
+        let o12 = sinf(p * 12.0 + 0.5) * (0.045 + 0.045 * load * revNorm)
+        let o16 = sinf(p * 16.0 + 1.1) * (0.040 * load + 0.030 * revNorm)
 
-        // Soft asymmetrical exhaust pulse fullness
-        var raw = o2 + o4 + o6 + o8 + o12 + o16 + o24
-        raw = tanhf(raw * (0.65 + 0.55 * load))
+        // Gentle warm saturation (no harsh odd-harmonic clipping buzz)
+        var raw = o1 + o2 + o4 + o6 + o8 + o12 + o16
+        raw = tanhf(raw * (0.58 + 0.32 * load))
 
-        // Very gentle air/induction texture (low-passed so it never hisses harshly!)
-        let tex = noise() * (0.05 + 0.08 * load + crackleEnv * 0.65)
-        noiseLP += (tex - noiseLP) * min(0.5, 2.0 * Float.pi * (650.0 + 1100.0 * revNorm) * dt)
-        let shaped = raw + noiseLP * (0.55 + 0.35 * sinf(p * 8.0))
+        // Subtle low-passed induction/overrun burble
+        let tex = noise() * (0.035 + 0.05 * load + crackleEnv * 0.55)
+        noiseLP += (tex - noiseLP) * min(0.4, 2.0 * Float.pi * (380.0 + 480.0 * revNorm) * dt)
+        let shaped = raw + noiseLP * (0.45 + 0.25 * sinf(p * 4.0))
 
-        // Warm exhaust chest resonance (~155 Hz)
-        let wBody = 2.0 * Float.pi * 155.0 * dt
+        // Deep exhaust chest resonance (~108 Hz)
+        let wBody = 2.0 * Float.pi * 108.0 * dt
         bodyA += wBody * bodyB
-        bodyB += wBody * (shaped - bodyA) - wBody * 0.48 * bodyB
+        bodyB += wBody * (shaped - bodyA) - wBody * 0.52 * bodyB
 
-        // Musical midrange bark formant (~720-1250 Hz following revs softly)
-        let wForm = 2.0 * Float.pi * (680.0 + 540.0 * revNorm) * dt
+        // Warm lower-midrange bark formant (~310–560 Hz instead of nasal 680–1220 Hz!)
+        let wForm = 2.0 * Float.pi * (310.0 + 250.0 * revNorm) * dt
         formA += wForm * formB
-        formB += wForm * (shaped - formA) - wForm * 0.60 * formB
+        formB += wForm * (shaped - formA) - wForm * 0.65 * formB
 
-        var out = shaped * 0.62 + bodyA * 0.30 + formA * (0.18 + 0.22 * load)
+        var out = shaped * 0.56 + bodyA * 0.44 + formA * (0.20 + 0.18 * load)
 
-        // 3-pole silky low-pass filter rolling off fatiguing highs (>1.1 kHz at idle, >3.0 kHz flat-out)
-        let fc = min(3100.0, 950.0 + 1500.0 * revNorm + 650.0 * load)
-        let kLP = min(0.42, 1.0 - expf(-2.0 * Float.pi * fc * dt))
+        // 3-pole silky low-pass filter rolling off fatiguing wasp highs (~480 Hz idle -> ~1.5 kHz flat-out)
+        let fc = min(1520.0, 480.0 + 720.0 * revNorm + 320.0 * load)
+        let kLP = min(0.38, 1.0 - expf(-2.0 * Float.pi * fc * dt))
         lp1 += (out - lp1) * kLP
         lp2 += (lp1 - lp2) * kLP
         lp3 += (lp2 - lp3) * kLP
 
-        // Remove DC rumble below ~38 Hz
-        hp += (lp3 - hp) * (1.0 - expf(-2.0 * Float.pi * 38.0 * dt))
+        // Remove DC sub-rumble below ~35 Hz
+        hp += (lp3 - hp) * (1.0 - expf(-2.0 * Float.pi * 35.0 * dt))
         out = lp3 - hp
 
-        // Soft limiter for smooth headphone/speaker listening
-        return tanhf(out * (0.85 + 0.25 * load))
+        // Soft limiter for smooth, rich listening at any volume
+        return tanhf(out * (0.90 + 0.22 * load))
     }
 }
 

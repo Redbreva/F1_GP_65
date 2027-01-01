@@ -44,6 +44,25 @@ final class PhysicsTests: XCTestCase {
         XCTAssertGreaterThan(TeamLivery.bourne.brakeScale, TeamLivery.belge.brakeScale)
     }
 
+    func testQualifyingIgnoresPartialOutLap() {
+        let sim = GameSim()
+        sim.loadTrack(.silverstone65)
+        sim.startQualifying()
+        // Run 30s — rivals spawned near start/finish will cross the line early, MUST NOT log a ~20s lap!
+        for _ in 0..<(60 * 30) {
+            sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput())
+        }
+        sim.finishQualifyingAndShowGrid()
+        XCTAssertEqual(sim.gridOrder.count, 20)
+        for (_, t) in sim.qualifyingTimes {
+            XCTAssertGreaterThan(t, 80.0, "Partial out-lap must never be recorded as a qualifying time")
+        }
+        // Fast rival (#2 G. Henderson, skill 1.01) should qualify well ahead of #40 I. Mackay (skill 0.89)
+        let henPos = sim.gridOrder.firstIndex(of: 1) ?? 20
+        let macPos = sim.gridOrder.firstIndex(of: 19) ?? 0
+        XCTAssertLessThan(henPos, macPos, "Faster driver should outqualify slower driver")
+    }
+
     func testSilverstone65CleanRoomAccuracyAndDemo() {
         let t = TrackData.load(.silverstone65)
         XCTAssertEqual(t.lengthMetres, 4710.6, accuracy: 10.0, "Silverstone 65 should match historic 4.711 km layout")

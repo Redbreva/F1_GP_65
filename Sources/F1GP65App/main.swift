@@ -138,6 +138,20 @@ if let idx = CommandLine.arguments.firstIndex(of: "--snapshot"), idx + 1 < Comma
         try? savePNG(rgba, width: 1440, height: 810, to: outDir.appendingPathComponent("09_snetterton63.png"))
         print("Saved 09_snetterton63.png (1440x810)")
     }
+    // Ultrawide cockpit snapshot verifying larger dashboard fills steering wheel arch cleanly
+    if let rgba = metal.renderOffscreen(sim: sim, width: 2100, height: 700, now: 4.0) {
+        try? savePNG(rgba, width: 2100, height: 700, to: outDir.appendingPathComponent("12_ultrawide_dash.png"))
+        print("Saved 12_ultrawide_dash.png (2100x700)")
+    }
+    // Full-height staggered Starting Grid snapshot with real qualifying times
+    sim.loadTrack(.silverstone65)
+    sim.startQualifying()
+    for _ in 0..<(60 * 25) { sim.tick(frameDT: 1.0 / 60.0, rawInput: DriverInput()) }
+    sim.finishQualifyingAndShowGrid()
+    if let rgba = metal.renderOffscreen(sim: sim, width: 1440, height: 900, now: 4.0) {
+        try? savePNG(rgba, width: 1440, height: 900, to: outDir.appendingPathComponent("13_starting_grid.png"))
+        print("Saved 13_starting_grid.png (1440x900)")
+    }
     exit(0)
 }
 

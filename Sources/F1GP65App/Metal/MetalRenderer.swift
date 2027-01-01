@@ -669,7 +669,9 @@ final class MetalRenderer {
         // Authentic 1965 Lotus 33 R10 / Revs curved crackle-black instrument panel anchored at bottom-centre
         // behind the foreground 3D oxblood leather steering wheel. Rev counter sits FRONT AND CENTRE.
         let cx = w * 0.5
-        let scale = max(0.82, min(1.18, h / 768.0))
+        // Scale purely with viewport height `h` to match the projected 3D steering wheel arch
+        // on both 16:9 and ultrawide displays!
+        let scale = max(1.00, min(1.85, h / 565.0))
 
         // Curved domed dash panel matching the Lotus 33 cockpit arch
         let leftX = cx - 224.0 * scale
@@ -762,10 +764,10 @@ final class MetalRenderer {
             drawTapeTag(label, cx: tx, y: ty + 10.5 * scale)
         }
 
-        // 1. FRONT & CENTRE HERO DIAL: Smiths 0–11,000 RPM Tachometer (10,200 rpm redline at 12 o'clock!)
+        // 1. FRONT & CENTRE HERO DIAL: 0–11,000 RPM Tachometer (10,200 rpm redline at 12 o'clock!)
         let tachR: CGFloat = 60.0 * scale
         let tachY = h - 76.0 * scale
-        drawSmiths(ctx: ctx, cx: cx, cy: tachY, r: tachR, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF", redlineAtTwelve: true)
+        drawSmiths(ctx: ctx, cx: cx, cy: tachY, r: tachR, scale: scale, value: p.rpm, maxValue: 11000, redStart: 10200, label: "RPM ×1000", readout: p.engineRunning ? String(format: "%.1f", p.rpm / 1000.0) : "OFF", redlineAtTwelve: true)
 
         // Subtle peripheral RPM bar tucked cleanly right below the rev counter
         let barW: CGFloat = 74 * scale, barH: CGFloat = 4.5 * scale
@@ -776,11 +778,11 @@ final class MetalRenderer {
         ctx.setFillColor(p.rpm >= 10100 ? CGColor(red: 1.0, green: 0.20, blue: 0.14, alpha: 1) : (p.rpm >= 9200 ? CGColor(red: 0.98, green: 0.78, blue: 0.18, alpha: 1) : CGColor(red: 0.28, green: 0.80, blue: 0.44, alpha: 1)))
         ctx.fill(CGRect(x: barX, y: barY, width: barW * uRPM, height: barH))
 
-        // 2. LEFT: Smiths 0–180 MPH Speedometer (secondary flank dial)
+        // 2. LEFT: 0–180 MPH Speedometer (secondary flank dial)
         let spdR: CGFloat = 42.0 * scale
         let spdX = cx - 126.0 * scale
         let spdY = h - 55.0 * scale
-        drawSmiths(ctx: ctx, cx: spdX, cy: spdY, r: spdR, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
+        drawSmiths(ctx: ctx, cx: spdX, cy: spdY, r: spdR, scale: scale, value: p.speedMPH, maxValue: 180, redStart: 155, label: "MPH", readout: String(format: "%3.0f", p.speedMPH))
 
         // 3. RIGHT: High-visibility Ivory Gear Badge
         let gr: CGFloat = 26.0 * scale
@@ -904,14 +906,15 @@ final class MetalRenderer {
         }
     }
 
-    private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String, redlineAtTwelve: Bool = false) {
+    private func drawSmiths(ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, scale: CGFloat, value: Double, maxValue: Double, redStart: Double, label: String, readout: String, redlineAtTwelve: Bool = false) {
         // Outer chrome bezel
+        let bz = 3.8 * scale
         ctx.setFillColor(CGColor(red: 0.78, green: 0.80, blue: 0.82, alpha: 0.95))
-        ctx.fillEllipse(in: CGRect(x: cx - r - 4, y: cy - r - 4, width: (r + 4) * 2, height: (r + 4) * 2))
+        ctx.fillEllipse(in: CGRect(x: cx - r - bz, y: cy - r - bz, width: (r + bz) * 2, height: (r + bz) * 2))
         // Dark face
         ctx.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.08, alpha: 0.92))
         ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
-        // Ticks — when `redlineAtTwelve` is true (authentic period Lotus/Smiths mechanic trick!),
+        // Ticks — when `redlineAtTwelve` is true (authentic period mechanic trick!),
         // rotate the dial so `redStart` (10,200 rpm optimal upshift) points STRAIGHT UP at 12 o'clock (0 rad)!
         let sweep: CGFloat = 4.70
         let redFrac = CGFloat(redStart / maxValue)
@@ -920,33 +923,35 @@ final class MetalRenderer {
             let u = Double(i) / 24.0
             let a = startA + sweep * CGFloat(u)
             let isMajor = i % 4 == 0
-            let len: CGFloat = isMajor ? 10 : 5
+            let len: CGFloat = (isMajor ? 9.5 : 4.8) * scale
             ctx.setStrokeColor(u >= redStart / maxValue ? CGColor(red: 0.92, green: 0.22, blue: 0.18, alpha: 1) : CGColor(red: 0.92, green: 0.90, blue: 0.84, alpha: 1))
-            ctx.setLineWidth(isMajor ? 2.2 : 1.1)
-            ctx.move(to: CGPoint(x: cx + sin(a) * (r - 4), y: cy - cos(a) * (r - 4)))
-            ctx.addLine(to: CGPoint(x: cx + sin(a) * (r - 4 - len), y: cy - cos(a) * (r - 4 - len)))
+            ctx.setLineWidth((isMajor ? 2.1 : 1.0) * scale)
+            ctx.move(to: CGPoint(x: cx + sin(a) * (r - 3.5 * scale), y: cy - cos(a) * (r - 3.5 * scale)))
+            ctx.addLine(to: CGPoint(x: cx + sin(a) * (r - 3.5 * scale - len), y: cy - cos(a) * (r - 3.5 * scale - len)))
             ctx.strokePath()
         }
         // Subtle 12 o'clock shift-point triangle mark on rotated tachometer
         if redlineAtTwelve {
             ctx.setFillColor(CGColor(red: 0.96, green: 0.24, blue: 0.18, alpha: 0.95))
-            ctx.move(to: CGPoint(x: cx, y: cy - r + 13))
-            ctx.addLine(to: CGPoint(x: cx - 4.5, y: cy - r + 5))
-            ctx.addLine(to: CGPoint(x: cx + 4.5, y: cy - r + 5))
+            ctx.move(to: CGPoint(x: cx, y: cy - r + 12.5 * scale))
+            ctx.addLine(to: CGPoint(x: cx - 4.2 * scale, y: cy - r + 4.5 * scale))
+            ctx.addLine(to: CGPoint(x: cx + 4.2 * scale, y: cy - r + 4.5 * scale))
             ctx.closePath(); ctx.fillPath()
         }
-        drawString(ctx, label, x: cx - CGFloat(label.count) * 3.1, y: cy + 12, size: 9.5, bold: true, color: NSColor(white: 0.80, alpha: 1))
-        drawString(ctx, readout, x: cx - CGFloat(readout.count) * 4.1, y: cy + 24, size: 13.5, bold: true, color: NSColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1))
-        // Orange Smiths needle
+        let lblSize = 8.8 * scale
+        let rdSize = 12.8 * scale
+        drawCenteredString(ctx, label, cx: cx, y: cy + 10.5 * scale, size: lblSize, bold: true, color: NSColor(white: 0.82, alpha: 1))
+        drawCenteredString(ctx, readout, cx: cx, y: cy + 21.5 * scale, size: rdSize, bold: true, color: NSColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 1))
+        // Orange needle
         let u = CGFloat(max(0, min(1, value / maxValue)))
         let ang = startA + sweep * u
         ctx.setStrokeColor(CGColor(red: 0.96, green: 0.42, blue: 0.14, alpha: 1))
-        ctx.setLineWidth(3.0)
+        ctx.setLineWidth(2.8 * scale)
         ctx.move(to: CGPoint(x: cx, y: cy))
-        ctx.addLine(to: CGPoint(x: cx + sin(ang) * (r - 10), y: cy - cos(ang) * (r - 10)))
+        ctx.addLine(to: CGPoint(x: cx + sin(ang) * (r - 9.5 * scale), y: cy - cos(ang) * (r - 9.5 * scale)))
         ctx.strokePath()
         ctx.setFillColor(CGColor(red: 0.78, green: 0.79, blue: 0.80, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10))
+        ctx.fillEllipse(in: CGRect(x: cx - 4.8 * scale, y: cy - 4.8 * scale, width: 9.6 * scale, height: 9.6 * scale))
         // Subtle diagonal glass reflection
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
         ctx.fillEllipse(in: CGRect(x: cx - r * 0.72, y: cy - r * 0.82, width: r * 1.15, height: r * 0.58))
@@ -1126,36 +1131,111 @@ final class MetalRenderer {
         case .grid:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            drawString(ctx, "STARTING GRID — \(sim.track.name.uppercased())", x: 56, y: 38, size: 30, bold: true, color: gold)
+            drawCenteredString(ctx, "STARTING GRID — \(sim.track.name.uppercased())", cx: w * 0.5, y: 26, size: 32, bold: true, color: gold)
+            drawCenteredString(ctx, "\(sim.raceClass.displayName) · \(sim.raceLaps)-LAP GRAND PRIX", cx: w * 0.5, y: 62, size: 13, bold: true, color: sage)
+
+            let topY: CGFloat = 94
+            let bottomY: CGFloat = h - 62
+            let availH = max(260, bottomY - topY)
+            let stagger: CGFloat = min(20, availH * 0.028)
+            let rowPitch = max(28, (availH - stagger) / 10.0)
+            let rowH = min(56, max(24, rowPitch * 0.78))
+            let colGap: CGFloat = 28
+            let colW = min(640, (w - 96 - colGap) * 0.5)
+            let startX = (w - (colW * 2 + colGap)) * 0.5
+            let fontSz = max(12.5, min(17.5, rowH * 0.36))
+            let showTeam = colW >= 390
+            let poleTime = sim.gridOrder.compactMap { sim.qualifyingTimes[$0] }.min()
+
             for row in 0..<10 {
                 for col in 0..<2 {
                     let pos = row * 2 + col
                     guard pos < sim.gridOrder.count else { continue }
                     let did = sim.gridOrder[pos]; let prof = sim.profiles[did]
-                    let x = 56 + CGFloat(col) * ((w - 136) * 0.5 + 24), y = 96 + CGFloat(row) * 50
-                    ctx.setFillColor(prof.isPlayer ? CGColor(red: 0.14, green: 0.36, blue: 0.21, alpha: 0.9) : CGColor(red: 0.07, green: 0.12, blue: 0.09, alpha: 0.84))
-                    ctx.fill(CGRect(x: x, y: y, width: (w - 136) * 0.5, height: 40))
-                    drawString(ctx, "P\(pos + 1)", x: x + 12, y: y + 10, size: 15, bold: true, color: gold)
+                    let x = startX + CGFloat(col) * (colW + colGap)
+                    let y = topY + CGFloat(row) * rowPitch + (col == 1 ? stagger : 0)
+                    let rp = CGPath(roundedRect: CGRect(x: x, y: y, width: colW, height: rowH), cornerWidth: 6, cornerHeight: 6, transform: nil)
+                    ctx.setFillColor(prof.isPlayer ? CGColor(red: 0.12, green: 0.34, blue: 0.19, alpha: 0.92) : CGColor(red: 0.05, green: 0.11, blue: 0.08, alpha: 0.84))
+                    ctx.addPath(rp); ctx.fillPath()
+                    ctx.setStrokeColor(prof.isPlayer ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 0.95) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.45))
+                    ctx.setLineWidth(prof.isPlayer ? 2.0 : 0.9); ctx.addPath(rp); ctx.strokePath()
+
+                    let textY = y + (rowH - fontSz * 1.15) * 0.5
+                    drawString(ctx, "P\(pos + 1)", x: x + 12, y: textY, size: fontSz, bold: true, color: gold)
                     let c = prof.livery.bodyRGB
+                    let sc = prof.livery.stripeRGB
+                    let swSz = min(18, rowH * 0.42)
+                    let swY = y + (rowH - swSz) * 0.5
                     ctx.setFillColor(CGColor(red: CGFloat(c.0)/255, green: CGFloat(c.1)/255, blue: CGFloat(c.2)/255, alpha: 1))
-                    ctx.fill(CGRect(x: x + 52, y: y + 12, width: 16, height: 16))
-                    drawString(ctx, "#\(prof.carNumber) \(prof.name)", x: x + 78, y: y + 11, size: 14, bold: prof.isPlayer, color: cream)
+                    ctx.fill(CGRect(x: x + 52, y: swY, width: swSz, height: swSz))
+                    ctx.setFillColor(CGColor(red: CGFloat(sc.0)/255, green: CGFloat(sc.1)/255, blue: CGFloat(sc.2)/255, alpha: 1))
+                    ctx.fill(CGRect(x: x + 52 + swSz * 0.36, y: swY, width: swSz * 0.28, height: swSz))
+
+                    let nameStr = "#\(prof.carNumber) \(prof.name)"
+                    drawString(ctx, nameStr, x: x + 62 + swSz, y: textY, size: fontSz, bold: prof.isPlayer, color: cream)
+                    if showTeam {
+                        drawString(ctx, prof.livery.teamName, x: x + colW * 0.52, y: textY + 1, size: fontSz * 0.80, bold: false, color: sage)
+                    }
+                    let qTimeStr: String
+                    let qCol: NSColor
+                    if let qt = sim.qualifyingTimes[did] {
+                        if pos == 0 || poleTime == nil {
+                            qTimeStr = sim.formatTime(qt)
+                            qCol = gold
+                        } else {
+                            let gap = max(0, qt - poleTime!)
+                            qTimeStr = String(format: "%@ (+%.1f)", sim.formatTime(qt), gap)
+                            qCol = cream
+                        }
+                    } else {
+                        qTimeStr = "NO TIME"
+                        qCol = NSColor(white: 0.65, alpha: 0.9)
+                    }
+                    let qFont = CTFontCreateWithName("HelveticaNeue-CondensedBold" as CFString, fontSz * 0.90, nil)
+                    let qLine = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, qTimeStr as CFString, [kCTFontAttributeName: qFont, kCTForegroundColorAttributeName: qCol.cgColor] as CFDictionary)!)
+                    let qW = CGFloat(CTLineGetTypographicBounds(qLine, nil, nil, nil))
+                    drawString(ctx, qTimeStr, x: x + colW - qW - 14, y: textY + 0.5, size: fontSz * 0.90, bold: true, color: qCol)
                 }
             }
-            drawString(ctx, "PRESS SPACE / CROSS FOR RACE START", x: w * 0.5 - 165, y: h - 48, size: 15, bold: true, color: gold)
+            drawCenteredString(ctx, "PRESS SPACE / RETURN / CROSS FOR RACE START", cx: w * 0.5, y: h - 42, size: 15, bold: true, color: gold)
 
         case .results:
             ctx.setFillColor(CGColor(red: 0.03, green: 0.08, blue: 0.05, alpha: 0.72))
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            drawString(ctx, "RACE CLASSIFICATION", x: 56, y: 38, size: 32, bold: true, color: gold)
-            drawString(ctx, "FINISHED P\(sim.lastFinishPlace) · BEST \(sim.bestLapTime.map { sim.formatTime($0) } ?? "--:--.-")", x: 56, y: 80, size: 18, bold: true, color: cream)
-            for i in 0..<min(12, sim.standings.count) {
+            drawCenteredString(ctx, "RACE CLASSIFICATION — \(sim.track.name.uppercased())", cx: w * 0.5, y: 26, size: 32, bold: true, color: gold)
+            drawCenteredString(ctx, "FINISHED P\(sim.lastFinishPlace) · BEST \(sim.bestLapTime.map { sim.formatTime($0) } ?? "--:--.-")", cx: w * 0.5, y: 62, size: 16, bold: true, color: cream)
+
+            let topY: CGFloat = 98
+            let bottomY: CGFloat = h - 62
+            let rowPitch = max(28, (bottomY - topY) / 10.0)
+            let rowH = min(54, max(24, rowPitch * 0.78))
+            let colGap: CGFloat = 28
+            let colW = min(640, (w - 96 - colGap) * 0.5)
+            let startX = (w - (colW * 2 + colGap)) * 0.5
+            let fontSz = max(12.5, min(17.0, rowH * 0.36))
+            for i in 0..<min(20, sim.standings.count) {
+                let col = i / 10
+                let row = i % 10
                 let did = sim.standings[i]; let prof = sim.profiles[did]
-                let y = 128 + CGFloat(i) * 42
-                ctx.setFillColor(prof.isPlayer ? CGColor(red: 0.14, green: 0.36, blue: 0.21, alpha: 0.9) : CGColor(red: 0.07, green: 0.12, blue: 0.09, alpha: 0.84))
-                ctx.fill(CGRect(x: 56, y: y, width: w - 112, height: 34))
-                drawString(ctx, "P\(i + 1)  #\(prof.carNumber) \(prof.name) — \(prof.livery.teamName)", x: 74, y: y + 8, size: 15, bold: prof.isPlayer, color: cream)
+                let x = startX + CGFloat(col) * (colW + colGap)
+                let y = topY + CGFloat(row) * rowPitch
+                let rp = CGPath(roundedRect: CGRect(x: x, y: y, width: colW, height: rowH), cornerWidth: 6, cornerHeight: 6, transform: nil)
+                ctx.setFillColor(prof.isPlayer ? CGColor(red: 0.12, green: 0.34, blue: 0.19, alpha: 0.92) : CGColor(red: 0.05, green: 0.11, blue: 0.08, alpha: 0.84))
+                ctx.addPath(rp); ctx.fillPath()
+                ctx.setStrokeColor(prof.isPlayer ? CGColor(red: 0.96, green: 0.84, blue: 0.36, alpha: 0.95) : CGColor(red: 0.32, green: 0.42, blue: 0.35, alpha: 0.45))
+                ctx.setLineWidth(prof.isPlayer ? 2.0 : 0.9); ctx.addPath(rp); ctx.strokePath()
+                let textY = y + (rowH - fontSz * 1.15) * 0.5
+                drawString(ctx, "P\(i + 1)", x: x + 12, y: textY, size: fontSz, bold: true, color: gold)
+                let c = prof.livery.bodyRGB
+                let swSz = min(18, rowH * 0.42)
+                ctx.setFillColor(CGColor(red: CGFloat(c.0)/255, green: CGFloat(c.1)/255, blue: CGFloat(c.2)/255, alpha: 1))
+                ctx.fill(CGRect(x: x + 52, y: y + (rowH - swSz) * 0.5, width: swSz, height: swSz))
+                drawString(ctx, "#\(prof.carNumber) \(prof.name)", x: x + 62 + swSz, y: textY, size: fontSz, bold: prof.isPlayer, color: cream)
+                if colW >= 390 {
+                    drawString(ctx, prof.livery.teamName, x: x + colW * 0.58, y: textY + 1, size: fontSz * 0.82, bold: false, color: sage)
+                }
             }
+            drawCenteredString(ctx, "PRESS SPACE / RETURN / CROSS TO CONTINUE", cx: w * 0.5, y: h - 42, size: 15, bold: true, color: gold)
         case .racing: break
         }
     }
